@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>學生演奏台 - 全班手機樂團</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/song.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 16px 80px;
+    }
+    .screen {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .hidden { display: none !important; }
+    h1 { font-size: 1.8rem; text-align: center; }
+
+    /* 加入房間畫面 */
+    .input-group { display: flex; flex-direction: column; gap: 8px; }
+    label { font-size: 1.15rem; font-weight: 700; color: #cbd5e1; }
+    input {
+      font-size: 1.5rem;
+      padding: 16px;
+      border-radius: 14px;
+      border: 2px solid #334155;
+      background: #1e293b;
+      color: #fff;
+      text-align: center;
+    }
+    button.big-btn {
+      font-size: 1.5rem;
+      font-weight: 800;
+      padding: 20px;
+      border: none;
+      border-radius: 16px;
+      color: #fff;
+      cursor: pointer;
+    }
+    button.big-btn:active { transform: scale(0.97); }
+    .btn-join { background: #10b981; }
+    .btn-audio {
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      box-shadow: 0 6px 18px rgba(245, 158, 11, 0.4);
+      animation: pulse 1.5s infinite;
+    }
+    .btn-audio.ready {
+      background: #15803d;
+      box-shadow: none;
+      animation: none;
+      font-size: 1.15rem;
+      padding: 12px;
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.03); }
+    }
+    .error-msg {
+      color: #f87171;
+      text-align: center;
+      font-weight: 700;
+      min-height: 24px;
+    }
+
+    /* 聲部卡片 */
+    .part-card {
+      border-radius: 24px;
+      padding: 30px 16px;
+      text-align: center;
+      background: #334155;
+      transition: background 0.3s;
+    }
+    .part-card.melody { background: #0284c7; }
+    .part-card.harmony { background: #7c3aed; }
+    .part-card.bass { background: #d97706; }
+    .part-card.drums { background: #e11d48; }
+    .part-label { font-size: 1.2rem; opacity: 0.9; }
+    .part-name { font-size: 3rem; font-weight: 900; margin-top: 8px; }
+
+    /* 狀態與倒數顯示 */
+    .stage-box {
+      background: #1e293b;
+      border-radius: 20px;
+      padding: 24px 16px;
+      text-align: center;
+      min-height: 150px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+    }
+    .countdown-text {
+      font-size: 3.5rem;
+      font-weight: 900;
+      color: #facc15;
+    }
+    .lamps {
+      display: flex;
+      justify-content: center;
+      gap: 32px;
+      width: 100%;
+    }
+    .lamp-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      font-size: 1rem;
+      color: #cbd5e1;
+    }
+    .lamp {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: #334155;
+      border: 4px solid #475569;
+      transition: background 0.05s, box-shadow 0.05s, transform 0.05s;
+    }
+    .lamp.beat-on {
+      background: #facc15;
+      box-shadow: 0 0 24px #facc15;
+      transform: scale(1.1);
+    }
+    .lamp.play-on {
+      background: #4ade80;
+      box-shadow: 0 0 28px #4ade80;
+      transform: scale(1.15);
+    }
+
+    /* 角落除錯面板 */
+    .debug-box {
+      position: fixed;
+      right: 10px;
+      bottom: 10px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #475569;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      max-width: 240px;
+      z-index: 99;
+    }
+    .debug-toggle {
+      background: none;
+      border: none;
+      color: #38bdf8;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      width: 100%;
+      text-align: right;
+    }
+    .debug-content {
+      margin-top: 6px;
+      line-height: 1.5;
+      font-family: monospace;
+    }
+  </style>
+</head>
+<body>
+  <!-- 畫面一：加入房間 -->
+  <div id="joinScreen" class="screen">
+    <h1>🎵 加入全班樂團</h1>
+    <div class="input-group">
+      <label for="inputRoom">4 位數房間代碼</label>
+      <input id="inputRoom" type="tel" maxlength="4" placeholder="例如 1234" autocomplete="off">
+    </div>
+    <div class="input-group">
+      <label for="inputName">你的名字</label>
+      <input id="inputName" type="text" maxlength="12" placeholder="輸入名字" autocomplete="off">
+    </div>
+    <button id="btnJoin" class="big-btn btn-join">加入房間</button>
+    <div id="joinError" class="error-msg"></div>
+  </div>
+
+  <!-- 畫面二：演奏台 -->
+  <div id="playScreen" class="screen hidden">
+    <div style="display:flex; justify-content:space-between; color:#94a3b8; font-size:0.95rem;">
+      <span>房間：<strong id="dispRoom">----</strong></span>
+      <span>學生：<strong id="dispName"></strong></span>
+    </div>
+
+    <button id="btnEnableAudio" class="big-btn btn-audio">🔊 點這裡啟用聲音</button>
+
+    <div id="partCard" class="part-card">
+      <div class="part-label">你的聲部</div>
+      <div id="partName" class="part-name">等待分配...</div>
+    </div>
+
+    <div class="stage-box">
+      <div id="stageText" class="countdown-text" style="font-size:1.5rem; color:#94a3b8;">
+        等待老師按下開始...
+      </div>
+      <div class="lamps">
+        <div class="lamp-wrap">
+          <div id="beatLamp" class="lamp"></div>
+          <span>節拍燈</span>
+        </div>
+        <div class="lamp-wrap">
+          <div id="playLamp" class="lamp"></div>
+          <span>發聲燈</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 角落可收合除錯資訊 -->
+  <div class="debug-box">
+    <button id="debugToggle" class="debug-toggle">🔧 除錯資訊 ▲</button>
+    <div id="debugContent" class="debug-content">
+      <div>時間差: <span id="dbgOffset">--</span> ms</div>
+      <div>最短RTT: <span id="dbgRtt">--</span> ms</div>
+      <div>輸出延遲: <span id="dbgLatency">--</span> ms</div>
+      <div>對時次數: <span id="dbgSyncCount">0</span></div>
+      <div>音效狀態: <span id="dbgAudio">未啟用</span></div>
+      <div>螢幕常亮: <span id="dbgWake">未啟用</span></div>
+    </div>
+  </div>
+
+  <script>
+    const socket = io();
+
+    // 狀態變數
+    let joinedRoom = null;
+    let studentName = null;
+    let myPart = null;
+
+    // 讀取網址 ?room=XXXX 自動填入
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('room')) {
+      document.getElementById('inputRoom').value = params.get('room');
+    }
+
+    // ==================== 1. 高精度時鐘同步 ====================
+    // 伺服器時間 ≈ performance.now() + clockOffset
+    let clockOffset = 0;
+    let syncSamples = []; // { rtt, offset }
+    let syncCount = 0;
+    let periodicSyncTimer = null;
+
+    function sendSyncPing() {
+      socket.emit('time_sync_req', { clientSendTime: performance.now() });
+    }
+
+    socket.on('time_sync_res', ({ clientSendTime, serverTime }) => {
+      const clientRecvTime = performance.now();
+      const rtt = clientRecvTime - clientSendTime;
+      const sampleOffset = (serverTime + rtt / 2) - clientRecvTime;
+
+      syncCount++;
+      syncSamples.push({ rtt, offset: sampleOffset });
+      if (syncSamples.length > 15) {
+        syncSamples.shift();
+      }
+
+      // 取 RTT 最短的前 5 筆平均，排除網路塞車封包
+      const sorted = [...syncSamples].sort((a, b) => a.rtt - b.rtt);
+      const best = sorted.slice(0, Math.min(5, sorted.length));
+      const avgOffset = best.reduce((sum, s) => sum + s.offset, 0) / best.length;
+      clockOffset = avgOffset;
+
+      document.getElementById('dbgOffset').textContent = clockOffset.toFixed(1);
+      document.getElementById('dbgRtt').textContent = best[0].rtt.toFixed(1);
+      document.getElementById('dbgSyncCount').textContent = syncCount;
+    });
+
+    function startInitialSync() {
+      syncSamples = [];
+      // 連續對時 10 次，每次間隔 120ms
+      for (let i = 0; i < 10; i++) {
+        setTimeout(sendSyncPing, i * 120);
+      }
+      // 之後每 5 秒補對時一次
+      clearInterval(periodicSyncTimer);
+      periodicSyncTimer = setInterval(sendSyncPing, 5000);
+    }
+
+    // ==================== 2. 螢幕常亮 (Wake Lock) ====================
+    let wakeLock = null;
+    async function requestWakeLock() {
+      if (!('wakeLock' in navigator)) {
+        document.getElementById('dbgWake').textContent = '瀏覽器不支援';
+        return;
+      }
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        document.getElementById('dbgWake').textContent = '已啟用';
+        wakeLock.addEventListener('release', () => {
+          document.getElementById('dbgWake').textContent = '已釋放';
+        });
+      } catch (err) {
+        document.getElementById('dbgWake').textContent = '無法啟用';
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && audioCtx) {
+        requestWakeLock();
+      }
+    });
+
+    // ==================== 3. Web Audio 合成引擎 ====================
+    let audioCtx = null;
+    let noiseBuffer = null;
+    let songMasterGain = null;
+
+    function updateLatencyDebug() {
+      const el = document.getElementById('dbgLatency');
+      if (!audioCtx) {
+        el.textContent = '--';
+        return;
+      }
+      let latencySec = null;
+      if (typeof audioCtx.outputLatency === 'number' && audioCtx.outputLatency > 0) {
+        latencySec = audioCtx.outputLatency;
+      } else if (typeof audioCtx.baseLatency === 'number' && audioCtx.baseLatency >= 0) {
+        latencySec = audioCtx.baseLatency;
+      }
+      el.textContent = (latencySec !== null && !Number.isNaN(latencySec))
+        ? (latencySec * 1000).toFixed(1)
+        : '--';
+    }
+
+    // 將本機 performance.now() 時間（毫秒）精準換算為 AudioContext 時間（秒）
+    function perfMsToAudioTime(perfMs) {
+      if (audioCtx && typeof audioCtx.getOutputTimestamp === 'function') {
+        const ts = audioCtx.getOutputTimestamp();
+        if (ts && ts.contextTime > 0 && ts.performanceTime > 0) {
+          return ts.contextTime + (perfMs - ts.performanceTime) / 1000;
+        }
+      }
+      // 不支援或尚未取得有效 contextTime 時，退回原本做法
+      return audioCtx.currentTime + (perfMs - performance.now()) / 1000;
+    }
+
+    function initAudio() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!audioCtx) {
+        audioCtx = new AudioContextClass();
+        // 預先產生 1 秒白雜訊供鼓組使用
+        const bufferSize = audioCtx.sampleRate;
+        noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const output = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          output[i] = Math.random() * 2 - 1;
+        }
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      // 播放極短靜音解鎖 iOS Safari
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0.0001;
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.02);
+
+      const btn = document.getElementById('btnEnableAudio');
+      btn.classList.add('ready');
+      btn.textContent = '✅ 聲音已啟用（點此可重新確認）';
+      document.getElementById('dbgAudio').textContent = audioCtx.state;
+      updateLatencyDebug();
+      // 部分瀏覽器需待音效執行緒啟動後才會有 outputLatency，稍後再更新一次
+      setTimeout(updateLatencyDebug, 250);
+      requestWakeLock();
+    }
+
+    document.getElementById('btnEnableAudio').onclick = initAudio;
+
+    // 預備拍節拍器音色
+    function playClick(time, isAccent) {
+      if (!audioCtx || !songMasterGain) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(isAccent ? 1000 : 720, time);
+      gain.gain.setValueAtTime(0.001, time);
+      gain.gain.linearRampToValueAtTime(0.35, time + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
+      osc.connect(gain);
+      gain.connect(songMasterGain);
+      osc.start(time);
+      osc.stop(time + 0.07);
+    }
+
+    // 旋律：triangle 波 + 包絡線
+    function playMelodyNote(noteName, time, durSec) {
+      const freq = window.SONG_DATA.noteToFreq(noteName);
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, time);
+
+      gain.gain.setValueAtTime(0.001, time);
+      gain.gain.linearRampToValueAtTime(0.45, time + 0.015);
+      gain.gain.setValueAtTime(0.38, Math.max(time + 0.02, time + durSec - 0.05));
+      gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
+
+      osc.connect(gain);
+      gain.connect(songMasterGain);
+      osc.start(time);
+      osc.stop(time + durSec + 0.02);
+    }
+
+    // 和聲：square 波 + 低通濾波器（柔和弦樂/風琴感）
+    function playHarmonyChord(noteArray, time, durSec) {
+      const notes = Array.isArray(noteArray) ? noteArray : [noteArray];
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(900, time);
+
+      const gain = audioCtx.createGain();
+      const perVoiceGain = 0.22 / notes.length;
+      gain.gain.setValueAtTime(0.001, time);
+      gain.gain.linearRampToValueAtTime(perVoiceGain * notes.length, time + 0.03);
+      gain.gain.setValueAtTime(perVoiceGain * notes.length * 0.85, Math.max(time + 0.04, time + durSec - 0.08));
+      gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
+
+      filter.connect(gain);
+      gain.connect(songMasterGain);
+
+      notes.forEach((n) => {
+        const osc = audioCtx.createOscillator();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(window.SONG_DATA.noteToFreq(n), time);
+        osc.connect(filter);
+        osc.start(time);
+        osc.stop(time + durSec + 0.02);
+      });
+    }
+
+    // 低音：sine 波
+    function playBassNote(noteName, time, durSec) {
+      const freq = window.SONG_DATA.noteToFreq(noteName);
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, time);
+
+      gain.gain.setValueAtTime(0.001, time);
+      gain.gain.linearRampToValueAtTime(0.55, time + 0.02);
+      gain.gain.setValueAtTime(0.45, Math.max(time + 0.03, time + durSec - 0.06));
+      gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
+
+      osc.connect(gain);
+      gain.connect(songMasterGain);
+      osc.start(time);
+      osc.stop(time + durSec + 0.02);
+    }
+
+    // 鼓組：大鼓 / 小鼓 / 腳踏鈸
+    function playDrumHit(type, time) {
+      if (type === 'kick') {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(150, time);
+        osc.frequency.exponentialRampToValueAtTime(45, time + 0.12);
+        gain.gain.setValueAtTime(0.8, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
+        osc.connect(gain);
+        gain.connect(songMasterGain);
+        osc.start(time);
+        osc.stop(time + 0.2);
+      } else if (type === 'snare') {
+        // 白雜訊 + 帶通濾波
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = noiseBuffer;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1400, time);
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.45, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.14);
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(songMasterGain);
+        noise.start(time);
+        noise.stop(time + 0.15);
+
+        // 鼓身共鳴
+        const osc = audioCtx.createOscillator();
+        const oscGain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(190, time);
+        oscGain.gain.setValueAtTime(0.3, time);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, time + 0.08);
+        osc.connect(oscGain);
+        oscGain.connect(songMasterGain);
+        osc.start(time);
+        osc.stop(time + 0.09);
+      } else if (type === 'hihat') {
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = noiseBuffer;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.setValueAtTime(7000, time);
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.22, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.05);
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(songMasterGain);
+        noise.start(time);
+        noise.stop(time + 0.06);
+      }
+    }
+
+    // ==================== 4. 滾動排程器 (Lookahead Scheduler) ====================
+    let schedulerInterval = null;
+    let visualRaf = null;
+    let visualEvents = []; // { time, type, value, endTime }
+
+    function stopPlayback() {
+      clearInterval(schedulerInterval);
+      schedulerInterval = null;
+      cancelAnimationFrame(visualRaf);
+      visualRaf = null;
+      visualEvents = [];
+
+      if (songMasterGain) {
+        try { songMasterGain.disconnect(); } catch (e) {}
+        songMasterGain = null;
+      }
+
+      document.getElementById('beatLamp').classList.remove('beat-on');
+      document.getElementById('playLamp').classList.remove('play-on');
+      const stageText = document.getElementById('stageText');
+      stageText.style.fontSize = '1.5rem';
+      stageText.style.color = '#94a3b8';
+      stageText.textContent = '等待老師按下開始...';
+    }
+
+    function startPlayback(serverStartTime, bpm, countInBeats) {
+      stopPlayback();
+
+      if (!audioCtx) {
+        const stageText = document.getElementById('stageText');
+        stageText.style.color = '#f87171';
+        stageText.textContent = '請先點上方「啟用聲音」按鈕！';
+        return;
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      document.getElementById('dbgAudio').textContent = audioCtx.state;
+      updateLatencyDebug();
+
+      songMasterGain = audioCtx.createGain();
+      songMasterGain.gain.value = 1.0;
+      songMasterGain.connect(audioCtx.destination);
+
+      const secPerBeat = 60 / bpm;
+      // 將伺服器時間換算為本機 performance 時間，再透過 getOutputTimestamp 轉為 AudioContext 時間
+      const targetPerfMs = serverStartTime - clockOffset;
+      const countInAudioStart = perfMsToAudioTime(targetPerfMs);
+      // 歌曲第 0 拍對應的 AudioContext 時間
+      const songAudioStart = countInAudioStart + countInBeats * secPerBeat;
+
+      const partNotes = (myPart && window.SONG_DATA.parts[myPart])
+        ? window.SONG_DATA.parts[myPart]
+        : [];
+
+      let nextCountIdx = 0;
+      let nextBeatIdx = 0;
+      let nextNoteIdx = 0;
+      const LOOKAHEAD_SEC = 0.3; // 每次往前排 0.3 秒
+
+      const stageText = document.getElementById('stageText');
+      stageText.style.fontSize = '1.8rem';
+      stageText.style.color = '#38bdf8';
+      stageText.textContent = '準備開始...';
+
+      schedulerInterval = setInterval(() => {
+        if (!audioCtx) return;
+        const horizon = audioCtx.currentTime + LOOKAHEAD_SEC;
+
+        // A. 排程 1, 2, 3, 4 預備倒數
+        while (nextCountIdx < countInBeats) {
+          const t = countInAudioStart + nextCountIdx * secPerBeat;
+          if (t > horizon) break;
+          if (t >= audioCtx.currentTime - 0.05) {
+            playClick(Math.max(t, audioCtx.currentTime), nextCountIdx === 0);
+            visualEvents.push({
+              time: t,
+              type: 'countdown',
+              value: nextCountIdx + 1
+            });
+          }
+          nextCountIdx++;
+        }
+
+        // B. 排程歌曲每拍的節拍燈
+        while (nextBeatIdx < window.SONG_DATA.totalBeats) {
+          const t = songAudioStart + nextBeatIdx * secPerBeat;
+          if (t > horizon) break;
+          if (t >= audioCtx.currentTime - 0.05) {
+            visualEvents.push({
+              time: t,
+              type: 'beat',
+              value: nextBeatIdx
+            });
+          }
+          nextBeatIdx++;
+        }
+
+        // C. 排程自己聲部的音符
+        while (nextNoteIdx < partNotes.length) {
+          const n = partNotes[nextNoteIdx];
+          const t = songAudioStart + n.t * secPerBeat;
+          if (t > horizon) break;
+          const durSec = n.dur * secPerBeat;
+
+          if (t >= audioCtx.currentTime - 0.05) {
+            const safeTime = Math.max(t, audioCtx.currentTime);
+            if (myPart === 'melody') playMelodyNote(n.note, safeTime, durSec);
+            else if (myPart === 'harmony') playHarmonyChord(n.note, safeTime, durSec);
+            else if (myPart === 'bass') playBassNote(n.note, safeTime, durSec);
+            else if (myPart === 'drums') playDrumHit(n.note, safeTime);
+
+            visualEvents.push({
+              time: safeTime,
+              endTime: safeTime + Math.max(durSec, 0.12),
+              type: 'note'
+            });
+          }
+          nextNoteIdx++;
+        }
+
+        // 全部排完且曲子結束後停止排程器
+        const songEndAudio = songAudioStart + window.SONG_DATA.totalBeats * secPerBeat;
+        if (audioCtx.currentTime > songEndAudio + 0.5) {
+          clearInterval(schedulerInterval);
+          schedulerInterval = null;
+          stageText.style.fontSize = '1.8rem';
+          stageText.style.color = '#4ade80';
+          stageText.textContent = '🎉 演奏完成！';
+        }
+      }, 50);
+
+      // 視覺同步迴圈（依據 AudioContext.currentTime 觸發亮燈）
+      const beatLamp = document.getElementById('beatLamp');
+      const playLamp = document.getElementById('playLamp');
+      let beatOffTime = 0;
+      let playOffTime = 0;
+
+      function visualLoop() {
+        if (!audioCtx) return;
+        const now = audioCtx.currentTime;
+
+        while (visualEvents.length > 0 && visualEvents[0].time <= now) {
+          const ev = visualEvents.shift();
+          if (ev.type === 'countdown') {
+            stageText.style.fontSize = '4rem';
+            stageText.style.color = '#facc15';
+            stageText.textContent = String(ev.value);
+            beatOffTime = now + 0.15;
+          } else if (ev.type === 'beat') {
+            const bar = Math.floor(ev.value / 4) + 1;
+            const beatInBar = (ev.value % 4) + 1;
+            stageText.style.fontSize = '1.8rem';
+            stageText.style.color = '#f8fafc';
+            stageText.textContent = `🎵 第 ${bar} 小節・第 ${beatInBar} 拍`;
+            beatOffTime = now + 0.15;
+          } else if (ev.type === 'note') {
+            playOffTime = Math.max(playOffTime, ev.endTime);
+          }
+        }
+
+        beatLamp.classList.toggle('beat-on', now < beatOffTime);
+        playLamp.classList.toggle('play-on', now < playOffTime);
+
+        visualRaf = requestAnimationFrame(visualLoop);
+      }
+      visualRaf = requestAnimationFrame(visualLoop);
+    }
+
+    // ==================== 5. 介面互動與 Socket 事件 ====================
+    const PART_LABELS = {
+      melody: '旋律',
+      harmony: '和聲',
+      bass: '低音',
+      drums: '鼓'
+    };
+
+    function renderPart(part) {
+      myPart = part;
+      const card = document.getElementById('partCard');
+      const nameEl = document.getElementById('partName');
+      card.className = 'part-card' + (part ? ` ${part}` : '');
+      nameEl.textContent = part ? `你是：${PART_LABELS[part]}` : '等待老師分配...';
+    }
+
+    function doJoin(roomCode, name) {
+      socket.emit('join_room', { roomCode, name }, (res) => {
+        if (!res.ok) {
+          document.getElementById('joinError').textContent = res.message;
+          return;
+        }
+        joinedRoom = res.roomCode;
+        studentName = res.name;
+        document.getElementById('joinError').textContent = '';
+        document.getElementById('dispRoom').textContent = joinedRoom;
+        document.getElementById('dispName').textContent = studentName;
+        renderPart(res.part);
+
+        document.getElementById('joinScreen').classList.add('hidden');
+        document.getElementById('playScreen').classList.remove('hidden');
+        startInitialSync();
+      });
+    }
+
+    document.getElementById('btnJoin').onclick = () => {
+      const code = document.getElementById('inputRoom').value.trim();
+      const name = document.getElementById('inputName').value.trim();
+      doJoin(code, name);
+    };
+
+    // 斷線自動重連回原房間與原聲部
+    socket.on('connect', () => {
+      if (joinedRoom && studentName) {
+        doJoin(joinedRoom, studentName);
+      }
+    });
+
+    socket.on('part_assigned', ({ part }) => {
+      renderPart(part);
+    });
+
+    socket.on('song_start', ({ serverStartTime, bpm, countInBeats }) => {
+      startPlayback(serverStartTime, bpm, countInBeats);
+    });
+
+    socket.on('song_stop', () => {
+      stopPlayback();
+    });
+
+    // 除錯面板收合切換
+    let debugOpen = true;
+    document.getElementById('debugToggle').onclick = () => {
+      debugOpen = !debugOpen;
+      document.getElementById('debugContent').classList.toggle('hidden', !debugOpen);
+      document.getElementById('debugToggle').textContent = debugOpen ? '🔧 除錯資訊 ▲' : '🔧 除錯資訊 ▼';
+    };
+  </script>
+</body>
+</html>

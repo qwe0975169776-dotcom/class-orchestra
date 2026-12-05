@@ -1,0 +1,13 @@
+{
+  "name": "class-orchestra",
+  "version": "1.0.0",
+  "description": "全班手機樂團 - 同步驗證原型",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  }
+}
