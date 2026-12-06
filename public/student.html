@@ -7,7 +7,17 @@
   <script src="/socket.io/socket.io.js"></script>
   <script src="/song.js"></script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      touch-action: manipulation;
+    }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "Microsoft JhengHei", sans-serif;
       background: #0f172a;
@@ -16,14 +26,14 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      padding: 20px 16px 80px;
+      padding: 18px 14px 80px;
     }
     .screen {
       width: 100%;
       max-width: 440px;
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 16px;
     }
     .hidden { display: none !important; }
     h1 { font-size: 1.8rem; text-align: center; }
@@ -39,15 +49,18 @@
       background: #1e293b;
       color: #fff;
       text-align: center;
+      user-select: text;
+      -webkit-user-select: text;
     }
     button.big-btn {
-      font-size: 1.5rem;
+      font-size: 1.45rem;
       font-weight: 800;
-      padding: 20px;
+      padding: 18px;
       border: none;
       border-radius: 16px;
       color: #fff;
       cursor: pointer;
+      touch-action: manipulation;
     }
     button.big-btn:active { transform: scale(0.97); }
     .btn-join { background: #10b981; }
@@ -60,8 +73,8 @@
       background: #15803d;
       box-shadow: none;
       animation: none;
-      font-size: 1.15rem;
-      padding: 12px;
+      font-size: 1.1rem;
+      padding: 10px;
     }
     @keyframes pulse {
       0%, 100% { transform: scale(1); }
@@ -74,10 +87,10 @@
       min-height: 24px;
     }
 
-    /* 聲部卡片 */
+    /* 聆聽合奏模式卡片 */
     .part-card {
       border-radius: 24px;
-      padding: 30px 16px;
+      padding: 28px 16px;
       text-align: center;
       background: #334155;
       transition: background 0.3s;
@@ -87,20 +100,19 @@
     .part-card.bass { background: #d97706; }
     .part-card.drums { background: #e11d48; }
     .part-label { font-size: 1.2rem; opacity: 0.9; }
-    .part-name { font-size: 3rem; font-weight: 900; margin-top: 8px; }
+    .part-name { font-size: 2.8rem; font-weight: 900; margin-top: 8px; }
 
-    /* 狀態與倒數顯示 */
     .stage-box {
       background: #1e293b;
       border-radius: 20px;
-      padding: 24px 16px;
+      padding: 22px 16px;
       text-align: center;
-      min-height: 150px;
+      min-height: 140px;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 16px;
+      gap: 14px;
     }
     .countdown-text {
       font-size: 3.5rem;
@@ -139,6 +151,111 @@
       box-shadow: 0 0 28px #4ade80;
       transform: scale(1.15);
     }
+
+    /* 手搖鈴模式區域 */
+    .bells-header {
+      background: #1e293b;
+      border-radius: 16px;
+      padding: 14px 16px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .bells-score {
+      font-size: 1.5rem;
+      font-weight: 900;
+      color: #4ade80;
+    }
+    .bells-status {
+      font-size: 1.35rem;
+      font-weight: 800;
+      color: #facc15;
+      min-height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .bells-grid {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 34px 26px;
+      padding: 28px 10px 20px;
+    }
+    .bell-slot {
+      position: relative;
+      width: 112px;
+      height: 112px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .bell-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 6px solid #fde047;
+      pointer-events: none;
+      opacity: 0;
+      transform: scale(1.9);
+      will-change: transform, opacity;
+    }
+    .bell-btn {
+      position: relative;
+      z-index: 2;
+      width: 108px;
+      height: 108px;
+      border-radius: 50%;
+      border: 5px solid rgba(255, 255, 255, 0.45);
+      color: #fff;
+      font-weight: 900;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      touch-action: none;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      transition: transform 0.06s, box-shadow 0.06s, border-color 0.06s;
+    }
+    .bell-btn .solfege {
+      font-size: 2rem;
+      line-height: 1.05;
+    }
+    .bell-btn .note-letter {
+      font-size: 1.05rem;
+      opacity: 0.92;
+      margin-top: 2px;
+    }
+    .bell-btn.pressed {
+      transform: scale(0.91);
+    }
+    .bell-btn.now-glow {
+      border-color: #ffffff;
+      box-shadow: 0 0 32px #fde047, 0 0 14px #ffffff;
+      transform: scale(1.07);
+    }
+    .bell-feedback {
+      position: absolute;
+      top: -34px;
+      left: 50%;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      font-size: 1.15rem;
+      font-weight: 900;
+      padding: 3px 10px;
+      border-radius: 999px;
+      pointer-events: none;
+      z-index: 5;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    .bell-feedback.show { opacity: 1; }
+    .fb-hit { background: #16a34a; color: #fff; }
+    .fb-near { background: #d97706; color: #fff; }
+    .fb-miss { background: #475569; color: #f8fafc; }
 
     /* 角落除錯面板 */
     .debug-box {
@@ -196,25 +313,37 @@
 
     <button id="btnEnableAudio" class="big-btn btn-audio">🔊 點這裡啟用聲音</button>
 
-    <div id="partCard" class="part-card">
-      <div class="part-label">你的聲部</div>
-      <div id="partName" class="part-name">等待分配...</div>
+    <!-- 聆聽合奏模式 UI -->
+    <div id="listenView" style="display:flex; flex-direction:column; gap:16px;">
+      <div id="partCard" class="part-card">
+        <div class="part-label">你的聲部</div>
+        <div id="partName" class="part-name">等待分配...</div>
+      </div>
+
+      <div class="stage-box">
+        <div id="stageText" class="countdown-text" style="font-size:1.5rem; color:#94a3b8;">
+          等待老師按下開始...
+        </div>
+        <div class="lamps">
+          <div class="lamp-wrap">
+            <div id="beatLamp" class="lamp"></div>
+            <span>節拍燈</span>
+          </div>
+          <div class="lamp-wrap">
+            <div id="playLamp" class="lamp"></div>
+            <span>發聲燈</span>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <div class="stage-box">
-      <div id="stageText" class="countdown-text" style="font-size:1.5rem; color:#94a3b8;">
-        等待老師按下開始...
+    <!-- 手搖鈴模式 UI -->
+    <div id="bellsView" class="hidden" style="display:flex; flex-direction:column; gap:14px;">
+      <div class="bells-header">
+        <div id="bellsScore" class="bells-score">命中 0 / 共 0</div>
+        <div id="bellsStatus" class="bells-status">點圓鈕可以先試音喔！</div>
       </div>
-      <div class="lamps">
-        <div class="lamp-wrap">
-          <div id="beatLamp" class="lamp"></div>
-          <span>節拍燈</span>
-        </div>
-        <div class="lamp-wrap">
-          <div id="playLamp" class="lamp"></div>
-          <span>發聲燈</span>
-        </div>
-      </div>
+      <div id="bellsGrid" class="bells-grid"></div>
     </div>
   </div>
 
@@ -237,18 +366,18 @@
     // 狀態變數
     let joinedRoom = null;
     let studentName = null;
+    let currentMode = 'listen';
     let myPart = null;
+    let myBellPitches = [];
 
-    // 讀取網址 ?room=XXXX 自動填入
     const params = new URLSearchParams(window.location.search);
     if (params.get('room')) {
       document.getElementById('inputRoom').value = params.get('room');
     }
 
     // ==================== 1. 高精度時鐘同步 ====================
-    // 伺服器時間 ≈ performance.now() + clockOffset
     let clockOffset = 0;
-    let syncSamples = []; // { rtt, offset }
+    let syncSamples = [];
     let syncCount = 0;
     let periodicSyncTimer = null;
 
@@ -263,15 +392,11 @@
 
       syncCount++;
       syncSamples.push({ rtt, offset: sampleOffset });
-      if (syncSamples.length > 15) {
-        syncSamples.shift();
-      }
+      if (syncSamples.length > 15) syncSamples.shift();
 
-      // 取 RTT 最短的前 5 筆平均，排除網路塞車封包
       const sorted = [...syncSamples].sort((a, b) => a.rtt - b.rtt);
       const best = sorted.slice(0, Math.min(5, sorted.length));
-      const avgOffset = best.reduce((sum, s) => sum + s.offset, 0) / best.length;
-      clockOffset = avgOffset;
+      clockOffset = best.reduce((sum, s) => sum + s.offset, 0) / best.length;
 
       document.getElementById('dbgOffset').textContent = clockOffset.toFixed(1);
       document.getElementById('dbgRtt').textContent = best[0].rtt.toFixed(1);
@@ -280,11 +405,9 @@
 
     function startInitialSync() {
       syncSamples = [];
-      // 連續對時 10 次，每次間隔 120ms
       for (let i = 0; i < 10; i++) {
         setTimeout(sendSyncPing, i * 120);
       }
-      // 之後每 5 秒補對時一次
       clearInterval(periodicSyncTimer);
       periodicSyncTimer = setInterval(sendSyncPing, 5000);
     }
@@ -335,7 +458,6 @@
         : '--';
     }
 
-    // 將本機 performance.now() 時間（毫秒）精準換算為 AudioContext 時間（秒）
     function perfMsToAudioTime(perfMs) {
       if (audioCtx && typeof audioCtx.getOutputTimestamp === 'function') {
         const ts = audioCtx.getOutputTimestamp();
@@ -343,7 +465,6 @@
           return ts.contextTime + (perfMs - ts.performanceTime) / 1000;
         }
       }
-      // 不支援或尚未取得有效 contextTime 時，退回原本做法
       return audioCtx.currentTime + (perfMs - performance.now()) / 1000;
     }
 
@@ -351,7 +472,6 @@
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!audioCtx) {
         audioCtx = new AudioContextClass();
-        // 預先產生 1 秒白雜訊供鼓組使用
         const bufferSize = audioCtx.sampleRate;
         noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
         const output = noiseBuffer.getChannelData(0);
@@ -362,7 +482,6 @@
       if (audioCtx.state === 'suspended') {
         audioCtx.resume();
       }
-      // 播放極短靜音解鎖 iOS Safari
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       gain.gain.value = 0.0001;
@@ -376,14 +495,60 @@
       btn.textContent = '✅ 聲音已啟用（點此可重新確認）';
       document.getElementById('dbgAudio').textContent = audioCtx.state;
       updateLatencyDebug();
-      // 部分瀏覽器需待音效執行緒啟動後才會有 outputLatency，稍後再更新一次
       setTimeout(updateLatencyDebug, 250);
       requestWakeLock();
     }
 
     document.getElementById('btnEnableAudio').onclick = initAudio;
 
-    // 預備拍節拍器音色
+    // 手搖鈴／鐘琴音色（sine 基音 + 較高泛音，短衰減，立即發聲）
+    function playHandbellNow(noteName) {
+      if (!audioCtx) initAudio();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+
+      const now = audioCtx.currentTime;
+      const freq = window.SONG_DATA.noteToFreq(noteName);
+
+      // 基音
+      const osc1 = audioCtx.createOscillator();
+      const gain1 = audioCtx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(freq, now);
+      gain1.gain.setValueAtTime(0.001, now);
+      gain1.gain.linearRampToValueAtTime(0.42, now + 0.006);
+      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+      osc1.connect(gain1);
+      gain1.connect(audioCtx.destination);
+      osc1.start(now);
+      osc1.stop(now + 0.68);
+
+      // 泛音 1（八度）
+      const osc2 = audioCtx.createOscillator();
+      const gain2 = audioCtx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(freq * 2, now);
+      gain2.gain.setValueAtTime(0.001, now);
+      gain2.gain.linearRampToValueAtTime(0.16, now + 0.005);
+      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc2.connect(gain2);
+      gain2.connect(audioCtx.destination);
+      osc2.start(now);
+      osc2.stop(now + 0.3);
+
+      // 泛音 2（清脆敲擊亮點）
+      const osc3 = audioCtx.createOscillator();
+      const gain3 = audioCtx.createGain();
+      osc3.type = 'sine';
+      osc3.frequency.setValueAtTime(freq * 3, now);
+      gain3.gain.setValueAtTime(0.001, now);
+      gain3.gain.linearRampToValueAtTime(0.07, now + 0.004);
+      gain3.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      osc3.connect(gain3);
+      gain3.connect(audioCtx.destination);
+      osc3.start(now);
+      osc3.stop(now + 0.16);
+    }
+
     function playClick(time, isAccent) {
       if (!audioCtx || !songMasterGain) return;
       const osc = audioCtx.createOscillator();
@@ -399,26 +564,22 @@
       osc.stop(time + 0.07);
     }
 
-    // 旋律：triangle 波 + 包絡線
     function playMelodyNote(noteName, time, durSec) {
       const freq = window.SONG_DATA.noteToFreq(noteName);
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, time);
-
       gain.gain.setValueAtTime(0.001, time);
       gain.gain.linearRampToValueAtTime(0.45, time + 0.015);
       gain.gain.setValueAtTime(0.38, Math.max(time + 0.02, time + durSec - 0.05));
       gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
-
       osc.connect(gain);
       gain.connect(songMasterGain);
       osc.start(time);
       osc.stop(time + durSec + 0.02);
     }
 
-    // 和聲：square 波 + 低通濾波器（柔和弦樂/風琴感）
     function playHarmonyChord(noteArray, time, durSec) {
       const notes = Array.isArray(noteArray) ? noteArray : [noteArray];
       const filter = audioCtx.createBiquadFilter();
@@ -426,10 +587,10 @@
       filter.frequency.setValueAtTime(900, time);
 
       const gain = audioCtx.createGain();
-      const perVoiceGain = 0.22 / notes.length;
+      const peak = 0.22;
       gain.gain.setValueAtTime(0.001, time);
-      gain.gain.linearRampToValueAtTime(perVoiceGain * notes.length, time + 0.03);
-      gain.gain.setValueAtTime(perVoiceGain * notes.length * 0.85, Math.max(time + 0.04, time + durSec - 0.08));
+      gain.gain.linearRampToValueAtTime(peak, time + 0.03);
+      gain.gain.setValueAtTime(peak * 0.85, Math.max(time + 0.04, time + durSec - 0.08));
       gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
 
       filter.connect(gain);
@@ -445,26 +606,22 @@
       });
     }
 
-    // 低音：sine 波
     function playBassNote(noteName, time, durSec) {
       const freq = window.SONG_DATA.noteToFreq(noteName);
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, time);
-
       gain.gain.setValueAtTime(0.001, time);
       gain.gain.linearRampToValueAtTime(0.55, time + 0.02);
       gain.gain.setValueAtTime(0.45, Math.max(time + 0.03, time + durSec - 0.06));
       gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
-
       osc.connect(gain);
       gain.connect(songMasterGain);
       osc.start(time);
       osc.stop(time + durSec + 0.02);
     }
 
-    // 鼓組：大鼓 / 小鼓 / 腳踏鈸
     function playDrumHit(type, time) {
       if (type === 'kick') {
         const osc = audioCtx.createOscillator();
@@ -479,7 +636,6 @@
         osc.start(time);
         osc.stop(time + 0.2);
       } else if (type === 'snare') {
-        // 白雜訊 + 帶通濾波
         const noise = audioCtx.createBufferSource();
         noise.buffer = noiseBuffer;
         const filter = audioCtx.createBiquadFilter();
@@ -494,7 +650,6 @@
         noise.start(time);
         noise.stop(time + 0.15);
 
-        // 鼓身共鳴
         const osc = audioCtx.createOscillator();
         const oscGain = audioCtx.createGain();
         osc.type = 'triangle';
@@ -522,10 +677,122 @@
       }
     }
 
-    // ==================== 4. 滾動排程器 (Lookahead Scheduler) ====================
+    // ==================== 4. 演奏排程與手搖鈴互動引擎 ====================
     let schedulerInterval = null;
     let visualRaf = null;
-    let visualEvents = []; // { time, type, value, endTime }
+    let visualEvents = [];
+
+    // 手搖鈴狀態
+    let bellsActive = false;
+    let bellTargets = []; // { note, targetTime, status: 'pending' | 'hit' | 'near' | 'miss' }
+    let bellHitCount = 0;
+    let bellTotalCount = 0;
+    let scoreReported = false;
+    let bellDomMap = new Map(); // note -> { btn, rings: HTMLElement[], feedback, fbTimer }
+
+    function showBellFeedback(pitch, text, cssClass) {
+      const dom = bellDomMap.get(pitch);
+      if (!dom) return;
+      clearTimeout(dom.fbTimer);
+      dom.feedback.textContent = text;
+      dom.feedback.className = `bell-feedback show ${cssClass}`;
+      dom.fbTimer = setTimeout(() => {
+        dom.feedback.classList.remove('show');
+      }, 650);
+    }
+
+    function updateBellsScoreUI() {
+      document.getElementById('bellsScore').textContent = `命中 ${bellHitCount} / 共 ${bellTotalCount}`;
+    }
+
+    function handleBellTap(pitch) {
+      playHandbellNow(pitch);
+
+      const dom = bellDomMap.get(pitch);
+      if (dom) {
+        dom.btn.classList.add('pressed');
+        setTimeout(() => dom.btn.classList.remove('pressed'), 110);
+      }
+
+      if (!bellsActive || !audioCtx) return;
+
+      const now = audioCtx.currentTime;
+      let bestTarget = null;
+      let bestAbsDiff = Infinity;
+
+      // 找出同音高且在 ±0.5 秒內最近的尚未判定目標
+      for (const target of bellTargets) {
+        if (target.status !== 'pending' || target.note !== pitch) continue;
+        const diff = Math.abs(now - target.targetTime);
+        if (diff <= 0.5 && diff < bestAbsDiff) {
+          bestAbsDiff = diff;
+          bestTarget = target;
+        }
+      }
+
+      if (!bestTarget) {
+        // 非應響時段：有聲音但不計分
+        return;
+      }
+
+      if (bestAbsDiff <= 0.25) {
+        bestTarget.status = 'hit';
+        bellHitCount++;
+        showBellFeedback(pitch, '✨ 好棒！', 'fb-hit');
+      } else {
+        bestTarget.status = 'near';
+        showBellFeedback(pitch, '😅 差一點', 'fb-near');
+      }
+      updateBellsScoreUI();
+    }
+
+    function renderBells(pitches) {
+      myBellPitches = Array.isArray(pitches) ? pitches : [];
+      const grid = document.getElementById('bellsGrid');
+      grid.innerHTML = '';
+      bellDomMap.clear();
+
+      if (myBellPitches.length === 0) {
+        grid.innerHTML = '<div style="color:#94a3b8; font-size:1.2rem;">等待分配手搖鈴...</div>';
+        return;
+      }
+
+      myBellPitches.forEach((pitch) => {
+        const info = window.SONG_DATA.getNoteInfo(pitch);
+        const slot = document.createElement('div');
+        slot.className = 'bell-slot';
+
+        const fb = document.createElement('div');
+        fb.className = 'bell-feedback';
+        slot.appendChild(fb);
+
+        // 每個鈴準備 3 個收縮圈，支援連續同音快速出現（例如 E5-E5-E5）
+        const rings = [];
+        for (let i = 0; i < 3; i++) {
+          const ring = document.createElement('div');
+          ring.className = 'bell-ring';
+          ring.style.borderColor = info.ring;
+          slot.appendChild(ring);
+          rings.push(ring);
+        }
+
+        const btn = document.createElement('button');
+        btn.className = 'bell-btn';
+        btn.style.background = info.color;
+        btn.innerHTML = `
+          <span class="solfege">${info.solfege}</span>
+          <span class="note-letter">(${info.letter})</span>
+        `;
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          handleBellTap(pitch);
+        });
+        slot.appendChild(btn);
+
+        grid.appendChild(slot);
+        bellDomMap.set(pitch, { btn, rings, feedback: fb, fbTimer: null });
+      });
+    }
 
     function stopPlayback() {
       clearInterval(schedulerInterval);
@@ -533,44 +800,42 @@
       cancelAnimationFrame(visualRaf);
       visualRaf = null;
       visualEvents = [];
+      bellsActive = false;
+      bellTargets = [];
 
       if (songMasterGain) {
         try { songMasterGain.disconnect(); } catch (e) {}
         songMasterGain = null;
       }
 
+      // 清除所有鈴的提示圈與發光
+      for (const dom of bellDomMap.values()) {
+        dom.btn.classList.remove('now-glow');
+        dom.rings.forEach((r) => { r.style.opacity = '0'; });
+      }
+
       document.getElementById('beatLamp').classList.remove('beat-on');
       document.getElementById('playLamp').classList.remove('play-on');
+
       const stageText = document.getElementById('stageText');
       stageText.style.fontSize = '1.5rem';
       stageText.style.color = '#94a3b8';
       stageText.textContent = '等待老師按下開始...';
+
+      const bellsStatus = document.getElementById('bellsStatus');
+      bellsStatus.style.fontSize = '1.25rem';
+      bellsStatus.style.color = '#94a3b8';
+      bellsStatus.textContent = '點圓鈕可以先試音喔！等待老師開始...';
     }
 
-    function startPlayback(serverStartTime, bpm, countInBeats) {
-      stopPlayback();
-
-      if (!audioCtx) {
-        const stageText = document.getElementById('stageText');
-        stageText.style.color = '#f87171';
-        stageText.textContent = '請先點上方「啟用聲音」按鈕！';
-        return;
-      }
-      if (audioCtx.state === 'suspended') {
-        audioCtx.resume();
-      }
-      document.getElementById('dbgAudio').textContent = audioCtx.state;
-      updateLatencyDebug();
-
+    function startListenPlayback(serverStartTime, bpm, countInBeats) {
       songMasterGain = audioCtx.createGain();
       songMasterGain.gain.value = 1.0;
       songMasterGain.connect(audioCtx.destination);
 
       const secPerBeat = 60 / bpm;
-      // 將伺服器時間換算為本機 performance 時間，再透過 getOutputTimestamp 轉為 AudioContext 時間
       const targetPerfMs = serverStartTime - clockOffset;
       const countInAudioStart = perfMsToAudioTime(targetPerfMs);
-      // 歌曲第 0 拍對應的 AudioContext 時間
       const songAudioStart = countInAudioStart + countInBeats * secPerBeat;
 
       const partNotes = (myPart && window.SONG_DATA.parts[myPart])
@@ -580,7 +845,7 @@
       let nextCountIdx = 0;
       let nextBeatIdx = 0;
       let nextNoteIdx = 0;
-      const LOOKAHEAD_SEC = 0.3; // 每次往前排 0.3 秒
+      const LOOKAHEAD_SEC = 0.3;
 
       const stageText = document.getElementById('stageText');
       stageText.style.fontSize = '1.8rem';
@@ -591,36 +856,25 @@
         if (!audioCtx) return;
         const horizon = audioCtx.currentTime + LOOKAHEAD_SEC;
 
-        // A. 排程 1, 2, 3, 4 預備倒數
         while (nextCountIdx < countInBeats) {
           const t = countInAudioStart + nextCountIdx * secPerBeat;
           if (t > horizon) break;
           if (t >= audioCtx.currentTime - 0.05) {
             playClick(Math.max(t, audioCtx.currentTime), nextCountIdx === 0);
-            visualEvents.push({
-              time: t,
-              type: 'countdown',
-              value: nextCountIdx + 1
-            });
+            visualEvents.push({ time: t, type: 'countdown', value: nextCountIdx + 1 });
           }
           nextCountIdx++;
         }
 
-        // B. 排程歌曲每拍的節拍燈
         while (nextBeatIdx < window.SONG_DATA.totalBeats) {
           const t = songAudioStart + nextBeatIdx * secPerBeat;
           if (t > horizon) break;
           if (t >= audioCtx.currentTime - 0.05) {
-            visualEvents.push({
-              time: t,
-              type: 'beat',
-              value: nextBeatIdx
-            });
+            visualEvents.push({ time: t, type: 'beat', value: nextBeatIdx });
           }
           nextBeatIdx++;
         }
 
-        // C. 排程自己聲部的音符
         while (nextNoteIdx < partNotes.length) {
           const n = partNotes[nextNoteIdx];
           const t = songAudioStart + n.t * secPerBeat;
@@ -643,7 +897,6 @@
           nextNoteIdx++;
         }
 
-        // 全部排完且曲子結束後停止排程器
         const songEndAudio = songAudioStart + window.SONG_DATA.totalBeats * secPerBeat;
         if (audioCtx.currentTime > songEndAudio + 0.5) {
           clearInterval(schedulerInterval);
@@ -654,7 +907,6 @@
         }
       }, 50);
 
-      // 視覺同步迴圈（依據 AudioContext.currentTime 觸發亮燈）
       const beatLamp = document.getElementById('beatLamp');
       const playLamp = document.getElementById('playLamp');
       let beatOffTime = 0;
@@ -685,10 +937,184 @@
 
         beatLamp.classList.toggle('beat-on', now < beatOffTime);
         playLamp.classList.toggle('play-on', now < playOffTime);
-
         visualRaf = requestAnimationFrame(visualLoop);
       }
       visualRaf = requestAnimationFrame(visualLoop);
+    }
+
+    function startBellsPlayback(serverStartTime, bpm, countInBeats) {
+      songMasterGain = audioCtx.createGain();
+      songMasterGain.gain.value = 0.9;
+      songMasterGain.connect(audioCtx.destination);
+
+      const secPerBeat = 60 / bpm;
+      const targetPerfMs = serverStartTime - clockOffset;
+      const countInAudioStart = perfMsToAudioTime(targetPerfMs);
+      const songAudioStart = countInAudioStart + countInBeats * secPerBeat;
+      const songEndAudio = songAudioStart + window.SONG_DATA.totalBeats * secPerBeat;
+
+      // 建立自己負責音高的所有應響時間點
+      const myPitchSet = new Set(myBellPitches);
+      bellTargets = window.SONG_DATA.parts.melody
+        .filter((n) => myPitchSet.has(n.note))
+        .map((n) => ({
+          note: n.note,
+          targetTime: songAudioStart + n.t * secPerBeat,
+          status: 'pending'
+        }));
+
+      bellHitCount = 0;
+      bellTotalCount = bellTargets.length;
+      scoreReported = false;
+      bellsActive = true;
+      updateBellsScoreUI();
+
+      // 滾動排程 1, 2, 3, 4 預備倒數節拍器聲
+      let nextCountIdx = 0;
+      schedulerInterval = setInterval(() => {
+        if (!audioCtx) return;
+        const horizon = audioCtx.currentTime + 0.3;
+        while (nextCountIdx < countInBeats) {
+          const t = countInAudioStart + nextCountIdx * secPerBeat;
+          if (t > horizon) break;
+          if (t >= audioCtx.currentTime - 0.05) {
+            playClick(Math.max(t, audioCtx.currentTime), nextCountIdx === 0);
+          }
+          nextCountIdx++;
+        }
+        if (nextCountIdx >= countInBeats) {
+          clearInterval(schedulerInterval);
+          schedulerInterval = null;
+        }
+      }, 50);
+
+      const PREVIEW_SEC = 0.8;
+      const statusEl = document.getElementById('bellsStatus');
+
+      function bellsLoop() {
+        if (!audioCtx || !bellsActive) return;
+        const now = audioCtx.currentTime;
+
+        // 1. 更新倒數與目前狀態文字
+        if (now < countInAudioStart) {
+          statusEl.style.fontSize = '1.4rem';
+          statusEl.style.color = '#38bdf8';
+          statusEl.textContent = '準備好了嗎...';
+        } else if (now < songAudioStart) {
+          const countNum = Math.floor((now - countInAudioStart) / secPerBeat) + 1;
+          statusEl.style.fontSize = '2.4rem';
+          statusEl.style.color = '#facc15';
+          statusEl.textContent = `倒數 ${countNum}`;
+        } else if (now <= songEndAudio) {
+          statusEl.style.fontSize = '1.3rem';
+          statusEl.style.color = '#f8fafc';
+          statusEl.textContent = '圈圈縮到邊緣就按下去！';
+        }
+
+        // 2. 檢查漏按，並收集每個鈴目前在 0.8 秒預告視窗內的目標
+        const activeByPitch = new Map();
+        for (const p of myBellPitches) activeByPitch.set(p, []);
+
+        for (const t of bellTargets) {
+          if (t.status !== 'pending') continue;
+          const timeLeft = t.targetTime - now;
+          if (timeLeft < -0.5) {
+            t.status = 'miss';
+            showBellFeedback(t.note, '😢 漏掉了', 'fb-miss');
+          } else if (timeLeft <= PREVIEW_SEC) {
+            const list = activeByPitch.get(t.note);
+            if (list) list.push(timeLeft);
+          }
+        }
+
+        // 3. 驅動每顆鈴的收縮圈與「現在按」亮燈
+        for (const [pitch, dom] of bellDomMap.entries()) {
+          const list = activeByPitch.get(pitch) || [];
+          let shouldGlow = false;
+
+          dom.rings.forEach((ring, idx) => {
+            if (idx < list.length) {
+              const timeLeft = list[idx];
+              if (timeLeft <= 0.12 && timeLeft >= -0.18) {
+                shouldGlow = true;
+              }
+              // progress: 0 (0.8秒前) -> 1 (剛好到點)
+              const progress = Math.max(0, Math.min(1, 1 - timeLeft / PREVIEW_SEC));
+              const scale = 1.9 - 0.9 * progress; // 1.9 縮到 1.0
+              ring.style.transform = `scale(${scale.toFixed(3)})`;
+              ring.style.opacity = timeLeft < -0.15 ? '0' : String(0.35 + 0.65 * progress);
+            } else {
+              ring.style.opacity = '0';
+            }
+          });
+
+          dom.btn.classList.toggle('now-glow', shouldGlow);
+        }
+
+        // 4. 曲子結束：整理剩餘目標並回報成績
+        if (now > songEndAudio + 0.65) {
+          bellsActive = false;
+          for (const t of bellTargets) {
+            if (t.status === 'pending') t.status = 'miss';
+          }
+          for (const dom of bellDomMap.values()) {
+            dom.btn.classList.remove('now-glow');
+            dom.rings.forEach((r) => { r.style.opacity = '0'; });
+          }
+
+          const rate = bellTotalCount > 0 ? Math.round((bellHitCount / bellTotalCount) * 100) : 100;
+          statusEl.style.fontSize = '1.5rem';
+          statusEl.style.color = '#4ade80';
+          statusEl.textContent = `🎉 演奏完成！命中率 ${rate}%`;
+
+          if (!scoreReported && joinedRoom && studentName) {
+            scoreReported = true;
+            socket.emit('report_score', {
+              roomCode: joinedRoom,
+              name: studentName,
+              hit: bellHitCount,
+              total: bellTotalCount
+            });
+          }
+          return;
+        }
+
+        visualRaf = requestAnimationFrame(bellsLoop);
+      }
+
+      visualRaf = requestAnimationFrame(bellsLoop);
+    }
+
+    function startPlayback(serverStartTime, bpm, countInBeats, mode) {
+      stopPlayback();
+      const activeMode = mode || currentMode;
+      applyMode(activeMode);
+
+      if (!audioCtx) {
+        const msg = '請先點上方「啟用聲音」按鈕！';
+        if (activeMode === 'bells') {
+          const el = document.getElementById('bellsStatus');
+          el.style.color = '#f87171';
+          el.textContent = msg;
+        } else {
+          const el = document.getElementById('stageText');
+          el.style.color = '#f87171';
+          el.textContent = msg;
+        }
+        return;
+      }
+
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      document.getElementById('dbgAudio').textContent = audioCtx.state;
+      updateLatencyDebug();
+
+      if (activeMode === 'bells') {
+        startBellsPlayback(serverStartTime, bpm, countInBeats);
+      } else {
+        startListenPlayback(serverStartTime, bpm, countInBeats);
+      }
     }
 
     // ==================== 5. 介面互動與 Socket 事件 ====================
@@ -698,6 +1124,13 @@
       bass: '低音',
       drums: '鼓'
     };
+
+    function applyMode(mode) {
+      currentMode = mode === 'bells' ? 'bells' : 'listen';
+      const isBells = currentMode === 'bells';
+      document.getElementById('listenView').classList.toggle('hidden', isBells);
+      document.getElementById('bellsView').classList.toggle('hidden', !isBells);
+    }
 
     function renderPart(part) {
       myPart = part;
@@ -718,7 +1151,10 @@
         document.getElementById('joinError').textContent = '';
         document.getElementById('dispRoom').textContent = joinedRoom;
         document.getElementById('dispName').textContent = studentName;
+
+        applyMode(res.mode || 'listen');
         renderPart(res.part);
+        renderBells(res.bellPitches || []);
 
         document.getElementById('joinScreen').classList.add('hidden');
         document.getElementById('playScreen').classList.remove('hidden');
@@ -732,26 +1168,33 @@
       doJoin(code, name);
     };
 
-    // 斷線自動重連回原房間與原聲部
     socket.on('connect', () => {
       if (joinedRoom && studentName) {
         doJoin(joinedRoom, studentName);
       }
     });
 
+    socket.on('mode_changed', ({ mode }) => {
+      stopPlayback();
+      applyMode(mode);
+    });
+
     socket.on('part_assigned', ({ part }) => {
       renderPart(part);
     });
 
-    socket.on('song_start', ({ serverStartTime, bpm, countInBeats }) => {
-      startPlayback(serverStartTime, bpm, countInBeats);
+    socket.on('bells_assigned', ({ bellPitches }) => {
+      renderBells(bellPitches);
+    });
+
+    socket.on('song_start', ({ serverStartTime, bpm, countInBeats, mode }) => {
+      startPlayback(serverStartTime, bpm, countInBeats, mode);
     });
 
     socket.on('song_stop', () => {
       stopPlayback();
     });
 
-    // 除錯面板收合切換
     let debugOpen = true;
     document.getElementById('debugToggle').onclick = () => {
       debugOpen = !debugOpen;

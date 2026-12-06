@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>指揮台 - 全班手機樂團</title>
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/song.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -13,10 +14,11 @@
       background: #0f172a;
       color: #f8fafc;
       padding: 16px;
-      max-width: 560px;
+      max-width: 600px;
       margin: 0 auto;
-      padding-bottom: 48px;
+      padding-bottom: 56px;
     }
+    .hidden { display: none !important; }
     .card {
       background: #1e293b;
       border-radius: 16px;
@@ -24,11 +26,37 @@
       margin-bottom: 16px;
     }
     h1 { font-size: 1.5rem; margin-bottom: 12px; text-align: center; }
+    h2 { font-size: 1.25rem; margin-bottom: 12px; }
+
+    /* 模式切換大按鈕 */
+    .mode-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .mode-btn {
+      padding: 16px 10px;
+      border-radius: 14px;
+      font-size: 1.15rem;
+      font-weight: 800;
+      border: 3px solid transparent;
+      background: #334155;
+      color: #cbd5e1;
+      cursor: pointer;
+    }
+    .mode-btn.active {
+      background: #2563eb;
+      color: #fff;
+      border-color: #93c5fd;
+      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4);
+    }
+
+    /* 房間資訊 */
     .room-header {
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
     }
     .room-code {
       font-size: 3rem;
@@ -48,6 +76,52 @@
       word-break: break-all;
       text-align: center;
     }
+
+    /* 速度滑桿與伴奏設定 */
+    .tempo-row {
+      margin-bottom: 14px;
+      background: #0f172a;
+      padding: 14px;
+      border-radius: 12px;
+    }
+    .tempo-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 1.1rem;
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    .tempo-val { color: #38bdf8; }
+    input[type="range"] {
+      width: 100%;
+      height: 12px;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+    .accomp-box {
+      background: #0f172a;
+      padding: 14px;
+      border-radius: 12px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .check-label {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.1rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .check-label input {
+      width: 24px;
+      height: 24px;
+      accent-color: #10b981;
+    }
+
+    /* 控制按鈕 */
     .controls {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -57,9 +131,9 @@
     button {
       border: none;
       border-radius: 14px;
-      font-size: 1.3rem;
+      font-size: 1.25rem;
       font-weight: 700;
-      padding: 18px 12px;
+      padding: 16px 12px;
       color: #fff;
       cursor: pointer;
     }
@@ -72,6 +146,15 @@
       font-size: 1.15rem;
       padding: 14px;
     }
+    .btn-audio {
+      width: 100%;
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      font-size: 1.1rem;
+      padding: 12px;
+    }
+    .btn-audio.ready {
+      background: #15803d;
+    }
     .status-banner {
       text-align: center;
       font-size: 1.3rem;
@@ -82,9 +165,17 @@
       color: #facc15;
       margin-top: 12px;
     }
+
+    /* 統計與學生列表 */
     .stats-grid {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .pitch-stats-grid {
+      display: flex;
+      flex-wrap: wrap;
       gap: 8px;
       margin-top: 12px;
     }
@@ -93,8 +184,9 @@
       padding: 10px 6px;
       text-align: center;
       font-weight: 700;
+      flex: 1 1 70px;
     }
-    .stat-box .num { font-size: 1.5rem; margin-top: 4px; }
+    .stat-box .num { font-size: 1.4rem; margin-top: 4px; }
     .c-melody { background: #0284c7; }
     .c-harmony { background: #7c3aed; }
     .c-bass { background: #d97706; }
@@ -106,15 +198,22 @@
       padding: 12px;
       margin-top: 10px;
     }
+    .student-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
     .student-name {
       font-size: 1.15rem;
       font-weight: 700;
-      margin-bottom: 8px;
     }
     .part-btns {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       gap: 6px;
+      margin-top: 8px;
     }
     .part-btn {
       font-size: 0.95rem;
@@ -127,6 +226,44 @@
     .part-btn.active-harmony { background: #7c3aed; color: #fff; }
     .part-btn.active-bass { background: #d97706; color: #fff; }
     .part-btn.active-drums { background: #e11d48; color: #fff; }
+
+    .bell-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .bell-badge {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 1rem;
+      font-weight: 800;
+      color: #fff;
+    }
+
+    /* 成績表 */
+    .score-card {
+      border: 2px solid #facc15;
+    }
+    .score-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0 16px;
+    }
+    .score-table th, .score-table td {
+      padding: 12px 8px;
+      text-align: center;
+      border-bottom: 1px solid #334155;
+      font-size: 1.2rem;
+    }
+    .score-table th {
+      color: #94a3b8;
+      font-size: 1rem;
+    }
+    .score-rate {
+      font-weight: 900;
+      color: #4ade80;
+      font-size: 1.35rem;
+    }
     .empty-msg {
       text-align: center;
       color: #94a3b8;
@@ -135,8 +272,17 @@
   </style>
 </head>
 <body>
-  <h1>🎼 指揮台（聖誕鈴聲 120 BPM）</h1>
+  <h1>🎼 指揮台（聖誕鈴聲）</h1>
 
+  <!-- 模式切換 -->
+  <div class="card">
+    <div class="mode-switch">
+      <button id="btnModeListen" class="mode-btn active">🎧 聆聽合奏</button>
+      <button id="btnModeBells" class="mode-btn">🔔 手搖鈴</button>
+    </div>
+  </div>
+
+  <!-- 房間資訊 -->
   <div class="card room-header">
     <div>房間代碼</div>
     <div id="roomCode" class="room-code">----</div>
@@ -144,25 +290,67 @@
     <div id="joinUrl" class="join-url"></div>
   </div>
 
+  <!-- 播放控制 -->
   <div class="card">
+    <div class="tempo-row">
+      <div class="tempo-header">
+        <span>演奏速度</span>
+        <span id="tempoLabel" class="tempo-val">100%（120 BPM）</span>
+      </div>
+      <input id="tempoSlider" type="range" min="50" max="100" step="5" value="100">
+    </div>
+
+    <!-- 手搖鈴專用伴奏設定 -->
+    <div id="accompBox" class="accomp-box hidden">
+      <label class="check-label">
+        <input id="chkAccomp" type="checkbox" checked>
+        <span>🎹 這台（指揮台）播放伴奏（和聲＋低音＋鼓）</span>
+      </label>
+      <button id="btnConductorAudio" class="btn-audio">🔊 點這裡啟用指揮台伴奏聲音</button>
+    </div>
+
     <div class="controls">
       <button id="btnStart" class="btn-start">▶ 開始合奏</button>
       <button id="btnStop" class="btn-stop">⏹ 停止</button>
     </div>
+
     <button id="btnAuto" class="btn-auto">🎲 自動輪流分配聲部</button>
     <div id="statusBanner" class="status-banner">待機中</div>
   </div>
 
+  <!-- 手搖鈴成績表 -->
+  <div id="scoreCard" class="card score-card hidden">
+    <h2>🏆 手搖鈴成績表</h2>
+    <table class="score-table">
+      <thead>
+        <tr>
+          <th>學生</th>
+          <th>命中 / 應按</th>
+          <th>命中率</th>
+        </tr>
+      </thead>
+      <tbody id="scoreBody"></tbody>
+    </table>
+    <button id="btnReplay" class="btn-start" style="width:100%;">🔁 再來一次</button>
+  </div>
+
+  <!-- 連線學生與分配狀況 -->
   <div class="card">
     <div style="font-size: 1.15rem; font-weight: 700;">
       目前連線學生：<span id="totalCount">0</span> 人
     </div>
-    <div class="stats-grid">
+
+    <!-- 聆聽合奏模式統計 -->
+    <div id="listenStats" class="stats-grid">
       <div class="stat-box c-melody">旋律<div id="cntMelody" class="num">0</div></div>
       <div class="stat-box c-harmony">和聲<div id="cntHarmony" class="num">0</div></div>
       <div class="stat-box c-bass">低音<div id="cntBass" class="num">0</div></div>
       <div class="stat-box c-drums">鼓<div id="cntDrums" class="num">0</div></div>
     </div>
+
+    <!-- 手搖鈴模式統計 -->
+    <div id="bellsStats" class="pitch-stats-grid hidden"></div>
+
     <div id="studentList">
       <div class="empty-msg">尚未有學生加入...</div>
     </div>
@@ -172,17 +360,323 @@
     const socket = io();
     const ROOM_STORAGE_KEY = 'class_orchestra_conductor_room';
     let currentRoomCode = sessionStorage.getItem(ROOM_STORAGE_KEY) || null;
-    let clockOffset = 0;
-    let statusTimer = null;
+    let currentMode = 'listen';
+    let currentTempoRatio = 1.0;
 
-    // 簡易對時（讓老師畫面的倒數與進度條同步）
-    function syncTimeOnce() {
+    // ==================== 1. 高精度時鐘同步（與學生端同規格） ====================
+    let clockOffset = 0;
+    let syncSamples = [];
+    let periodicSyncTimer = null;
+
+    function sendSyncPing() {
       socket.emit('time_sync_req', { clientSendTime: performance.now() });
     }
+
     socket.on('time_sync_res', ({ clientSendTime, serverTime }) => {
-      const rtt = performance.now() - clientSendTime;
-      clockOffset = (serverTime + rtt / 2) - performance.now();
+      const clientRecvTime = performance.now();
+      const rtt = clientRecvTime - clientSendTime;
+      const sampleOffset = (serverTime + rtt / 2) - clientRecvTime;
+
+      syncSamples.push({ rtt, offset: sampleOffset });
+      if (syncSamples.length > 15) syncSamples.shift();
+
+      const sorted = [...syncSamples].sort((a, b) => a.rtt - b.rtt);
+      const best = sorted.slice(0, Math.min(5, sorted.length));
+      clockOffset = best.reduce((sum, s) => sum + s.offset, 0) / best.length;
     });
+
+    function startInitialSync() {
+      syncSamples = [];
+      for (let i = 0; i < 10; i++) {
+        setTimeout(sendSyncPing, i * 120);
+      }
+      clearInterval(periodicSyncTimer);
+      periodicSyncTimer = setInterval(sendSyncPing, 5000);
+    }
+
+    // ==================== 2. 指揮台伴奏音效引擎 ====================
+    let audioCtx = null;
+    let noiseBuffer = null;
+    let songMasterGain = null;
+    let schedulerInterval = null;
+    let statusTimer = null;
+    let wakeLock = null;
+
+    async function requestWakeLock() {
+      if (!('wakeLock' in navigator)) return;
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+      } catch (e) {}
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && audioCtx) {
+        requestWakeLock();
+      }
+    });
+
+    function initConductorAudio() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!audioCtx) {
+        audioCtx = new AudioContextClass();
+        const bufferSize = audioCtx.sampleRate;
+        noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const output = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          output[i] = Math.random() * 2 - 1;
+        }
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0.0001;
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.02);
+
+      const btn = document.getElementById('btnConductorAudio');
+      btn.classList.add('ready');
+      btn.textContent = '✅ 指揮台伴奏聲音已啟用';
+      requestWakeLock();
+    }
+
+    document.getElementById('btnConductorAudio').onclick = initConductorAudio;
+
+    function perfMsToAudioTime(perfMs) {
+      if (audioCtx && typeof audioCtx.getOutputTimestamp === 'function') {
+        const ts = audioCtx.getOutputTimestamp();
+        if (ts && ts.contextTime > 0 && ts.performanceTime > 0) {
+          return ts.contextTime + (perfMs - ts.performanceTime) / 1000;
+        }
+      }
+      return audioCtx.currentTime + (perfMs - performance.now()) / 1000;
+    }
+
+    function playClick(time, isAccent) {
+      if (!audioCtx || !songMasterGain) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(isAccent ? 1000 : 720, time);
+      gain.gain.setValueAtTime(0.001, time);
+      gain.gain.linearRampToValueAtTime(0.32, time + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
+      osc.connect(gain);
+      gain.connect(songMasterGain);
+      osc.start(time);
+      osc.stop(time + 0.07);
+    }
+
+    function playHarmonyChord(noteArray, time, durSec) {
+      const notes = Array.isArray(noteArray) ? noteArray : [noteArray];
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(900, time);
+
+      const gain = audioCtx.createGain();
+      const peak = 0.22;
+      gain.gain.setValueAtTime(0.001, time);
+      gain.gain.linearRampToValueAtTime(peak, time + 0.03);
+      gain.gain.setValueAtTime(peak * 0.85, Math.max(time + 0.04, time + durSec - 0.08));
+      gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
+
+      filter.connect(gain);
+      gain.connect(songMasterGain);
+
+      notes.forEach((n) => {
+        const osc = audioCtx.createOscillator();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(window.SONG_DATA.noteToFreq(n), time);
+        osc.connect(filter);
+        osc.start(time);
+        osc.stop(time + durSec + 0.02);
+      });
+    }
+
+    function playBassNote(noteName, time, durSec) {
+      const freq = window.SONG_DATA.noteToFreq(noteName);
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, time);
+
+      gain.gain.setValueAtTime(0.001, time);
+      gain.gain.linearRampToValueAtTime(0.5, time + 0.02);
+      gain.gain.setValueAtTime(0.42, Math.max(time + 0.03, time + durSec - 0.06));
+      gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
+
+      osc.connect(gain);
+      gain.connect(songMasterGain);
+      osc.start(time);
+      osc.stop(time + durSec + 0.02);
+    }
+
+    function playDrumHit(type, time) {
+      if (type === 'kick') {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(150, time);
+        osc.frequency.exponentialRampToValueAtTime(45, time + 0.12);
+        gain.gain.setValueAtTime(0.75, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
+        osc.connect(gain);
+        gain.connect(songMasterGain);
+        osc.start(time);
+        osc.stop(time + 0.2);
+      } else if (type === 'snare') {
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = noiseBuffer;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1400, time);
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.4, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.14);
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(songMasterGain);
+        noise.start(time);
+        noise.stop(time + 0.15);
+
+        const osc = audioCtx.createOscillator();
+        const oscGain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(190, time);
+        oscGain.gain.setValueAtTime(0.28, time);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, time + 0.08);
+        osc.connect(oscGain);
+        oscGain.connect(songMasterGain);
+        osc.start(time);
+        osc.stop(time + 0.09);
+      } else if (type === 'hihat') {
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = noiseBuffer;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.setValueAtTime(7000, time);
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.2, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.05);
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(songMasterGain);
+        noise.start(time);
+        noise.stop(time + 0.06);
+      }
+    }
+
+    function stopAccompaniment() {
+      clearInterval(schedulerInterval);
+      schedulerInterval = null;
+      if (songMasterGain) {
+        try { songMasterGain.disconnect(); } catch (e) {}
+        songMasterGain = null;
+      }
+    }
+
+    function startAccompaniment(serverStartTime, bpm, countInBeats) {
+      stopAccompaniment();
+      if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+
+      songMasterGain = audioCtx.createGain();
+      songMasterGain.gain.value = 0.85;
+      songMasterGain.connect(audioCtx.destination);
+
+      const secPerBeat = 60 / bpm;
+      const targetPerfMs = serverStartTime - clockOffset;
+      const countInAudioStart = perfMsToAudioTime(targetPerfMs);
+      const songAudioStart = countInAudioStart + countInBeats * secPerBeat;
+
+      const harmonyNotes = window.SONG_DATA.parts.harmony;
+      const bassNotes = window.SONG_DATA.parts.bass;
+      const drumNotes = window.SONG_DATA.parts.drums;
+
+      let nextCountIdx = 0;
+      let nextHarmonyIdx = 0;
+      let nextBassIdx = 0;
+      let nextDrumIdx = 0;
+      const LOOKAHEAD_SEC = 0.3;
+
+      schedulerInterval = setInterval(() => {
+        if (!audioCtx) return;
+        const horizon = audioCtx.currentTime + LOOKAHEAD_SEC;
+
+        while (nextCountIdx < countInBeats) {
+          const t = countInAudioStart + nextCountIdx * secPerBeat;
+          if (t > horizon) break;
+          if (t >= audioCtx.currentTime - 0.05) {
+            playClick(Math.max(t, audioCtx.currentTime), nextCountIdx === 0);
+          }
+          nextCountIdx++;
+        }
+
+        while (nextHarmonyIdx < harmonyNotes.length) {
+          const n = harmonyNotes[nextHarmonyIdx];
+          const t = songAudioStart + n.t * secPerBeat;
+          if (t > horizon) break;
+          if (t >= audioCtx.currentTime - 0.05) {
+            playHarmonyChord(n.note, Math.max(t, audioCtx.currentTime), n.dur * secPerBeat);
+          }
+          nextHarmonyIdx++;
+        }
+
+        while (nextBassIdx < bassNotes.length) {
+          const n = bassNotes[nextBassIdx];
+          const t = songAudioStart + n.t * secPerBeat;
+          if (t > horizon) break;
+          if (t >= audioCtx.currentTime - 0.05) {
+            playBassNote(n.note, Math.max(t, audioCtx.currentTime), n.dur * secPerBeat);
+          }
+          nextBassIdx++;
+        }
+
+        while (nextDrumIdx < drumNotes.length) {
+          const n = drumNotes[nextDrumIdx];
+          const t = songAudioStart + n.t * secPerBeat;
+          if (t > horizon) break;
+          if (t >= audioCtx.currentTime - 0.05) {
+            playDrumHit(n.note, Math.max(t, audioCtx.currentTime));
+          }
+          nextDrumIdx++;
+        }
+
+        const songEndAudio = songAudioStart + window.SONG_DATA.totalBeats * secPerBeat;
+        if (audioCtx.currentTime > songEndAudio + 0.5) {
+          clearInterval(schedulerInterval);
+          schedulerInterval = null;
+        }
+      }, 50);
+    }
+
+    // ==================== 3. 介面狀態更新 ====================
+    function updateTempoUI(ratio) {
+      currentTempoRatio = ratio;
+      const pct = Math.round(ratio * 100);
+      const bpm = Math.round(window.SONG_DATA.bpm * ratio * 10) / 10;
+      document.getElementById('tempoSlider').value = pct;
+      document.getElementById('tempoLabel').textContent = `${pct}%（${bpm} BPM）`;
+    }
+
+    function updateModeUI(mode) {
+      currentMode = mode;
+      const isBells = mode === 'bells';
+      document.getElementById('btnModeListen').classList.toggle('active', !isBells);
+      document.getElementById('btnModeBells').classList.toggle('active', isBells);
+      document.getElementById('accompBox').classList.toggle('hidden', !isBells);
+      document.getElementById('btnAuto').classList.toggle('hidden', isBells);
+      document.getElementById('listenStats').classList.toggle('hidden', isBells);
+      document.getElementById('bellsStats').classList.toggle('hidden', !isBells);
+      if (!isBells) {
+        document.getElementById('scoreCard').classList.add('hidden');
+      }
+    }
 
     function renderRoomInfo(roomCode) {
       currentRoomCode = roomCode;
@@ -192,29 +686,29 @@
       document.getElementById('joinUrl').textContent = url;
       const qrEl = document.getElementById('qrcode');
       qrEl.innerHTML = '';
-      new QRCode(qrEl, {
-        text: url,
-        width: 180,
-        height: 180
-      });
+      new QRCode(qrEl, { text: url, width: 180, height: 180 });
     }
 
     function createNewRoom() {
       socket.emit('create_room', (res) => {
         if (res && res.ok) {
           renderRoomInfo(res.roomCode);
+          updateModeUI(res.mode || 'listen');
+          updateTempoUI(res.tempoRatio || 1.0);
         }
       });
     }
 
+    // ==================== 4. Socket 事件與按鈕操作 ====================
     socket.on('connect', () => {
-      syncTimeOnce();
+      startInitialSync();
       if (currentRoomCode) {
         socket.emit('rejoin_conductor', { roomCode: currentRoomCode }, (res) => {
           if (res && res.ok) {
             renderRoomInfo(res.roomCode);
+            updateModeUI(res.mode || 'listen');
+            updateTempoUI(res.tempoRatio || 1.0);
           } else {
-            // 原房間已不存在，改開新房
             sessionStorage.removeItem(ROOM_STORAGE_KEY);
             currentRoomCode = null;
             createNewRoom();
@@ -225,12 +719,77 @@
       }
     });
 
+    document.getElementById('btnModeListen').onclick = () => {
+      if (!currentRoomCode) return;
+      updateModeUI('listen');
+      updateTempoUI(1.0);
+      socket.emit('set_mode', { roomCode: currentRoomCode, mode: 'listen', tempoRatio: 1.0 });
+    };
+
+    document.getElementById('btnModeBells').onclick = () => {
+      if (!currentRoomCode) return;
+      updateModeUI('bells');
+      updateTempoUI(0.7);
+      socket.emit('set_mode', { roomCode: currentRoomCode, mode: 'bells', tempoRatio: 0.7 });
+    };
+
+    document.getElementById('tempoSlider').oninput = (e) => {
+      const ratio = Number(e.target.value) / 100;
+      updateTempoUI(ratio);
+      if (currentRoomCode) {
+        socket.emit('set_tempo', { roomCode: currentRoomCode, tempoRatio: ratio });
+      }
+    };
+
+    function triggerStart() {
+      if (!currentRoomCode) return;
+      // 若為手搖鈴模式且勾選伴奏，順便幫忙啟用/喚醒 AudioContext
+      if (currentMode === 'bells' && document.getElementById('chkAccomp').checked && !audioCtx) {
+        initConductorAudio();
+      }
+      document.getElementById('scoreCard').classList.add('hidden');
+      socket.emit('start_song', {
+        roomCode: currentRoomCode,
+        tempoRatio: currentTempoRatio
+      });
+    }
+
+    document.getElementById('btnStart').onclick = triggerStart;
+    document.getElementById('btnReplay').onclick = triggerStart;
+
+    document.getElementById('btnStop').onclick = () => {
+      if (!currentRoomCode) return;
+      socket.emit('stop_song', { roomCode: currentRoomCode });
+    };
+
+    document.getElementById('btnAuto').onclick = () => {
+      if (!currentRoomCode) return;
+      socket.emit('auto_assign_parts', { roomCode: currentRoomCode });
+    };
+
     socket.on('room_update', (summary) => {
+      updateModeUI(summary.mode || 'listen');
+      if (summary.tempoRatio) {
+        updateTempoUI(summary.tempoRatio);
+      }
+
       document.getElementById('totalCount').textContent = summary.totalConnected;
       document.getElementById('cntMelody').textContent = summary.counts.melody;
       document.getElementById('cntHarmony').textContent = summary.counts.harmony;
       document.getElementById('cntBass').textContent = summary.counts.bass;
       document.getElementById('cntDrums').textContent = summary.counts.drums;
+
+      // 更新手搖鈴各音高人數統計
+      const bellsStatsEl = document.getElementById('bellsStats');
+      bellsStatsEl.innerHTML = '';
+      (summary.melodyPitches || []).forEach((p) => {
+        const info = window.SONG_DATA.getNoteInfo(p);
+        const box = document.createElement('div');
+        box.className = 'stat-box';
+        box.style.background = info.color;
+        box.innerHTML = `${info.label}<div class="num">${summary.pitchCounts?.[p] || 0}</div>`;
+        bellsStatsEl.appendChild(box);
+      });
 
       const listEl = document.getElementById('studentList');
       if (summary.students.length === 0) {
@@ -250,48 +809,62 @@
         const item = document.createElement('div');
         item.className = 'student-item';
 
-        const nameEl = document.createElement('div');
-        nameEl.className = 'student-name';
-        nameEl.textContent = s.name;
-        item.appendChild(nameEl);
+        if (summary.mode === 'bells') {
+          const row = document.createElement('div');
+          row.className = 'student-row';
 
-        const btns = document.createElement('div');
-        btns.className = 'part-btns';
-        partDefs.forEach((p) => {
-          const btn = document.createElement('button');
-          btn.className = 'part-btn' + (s.part === p.key ? ` active-${p.key}` : '');
-          btn.textContent = p.label;
-          btn.onclick = () => {
-            socket.emit('assign_part', {
-              roomCode: currentRoomCode,
-              studentName: s.name,
-              part: p.key
-            });
-          };
-          btns.appendChild(btn);
-        });
-        item.appendChild(btns);
+          const nameEl = document.createElement('div');
+          nameEl.className = 'student-name';
+          nameEl.textContent = s.name;
+          row.appendChild(nameEl);
+
+          const badges = document.createElement('div');
+          badges.className = 'bell-badges';
+          (s.bellPitches || []).forEach((p) => {
+            const info = window.SONG_DATA.getNoteInfo(p);
+            const b = document.createElement('span');
+            b.className = 'bell-badge';
+            b.style.background = info.color;
+            b.textContent = info.label;
+            badges.appendChild(b);
+          });
+          row.appendChild(badges);
+          item.appendChild(row);
+        } else {
+          const nameEl = document.createElement('div');
+          nameEl.className = 'student-name';
+          nameEl.textContent = s.name;
+          item.appendChild(nameEl);
+
+          const btns = document.createElement('div');
+          btns.className = 'part-btns';
+          partDefs.forEach((p) => {
+            const btn = document.createElement('button');
+            btn.className = 'part-btn' + (s.part === p.key ? ` active-${p.key}` : '');
+            btn.textContent = p.label;
+            btn.onclick = () => {
+              socket.emit('assign_part', {
+                roomCode: currentRoomCode,
+                studentName: s.name,
+                part: p.key
+              });
+            };
+            btns.appendChild(btn);
+          });
+          item.appendChild(btns);
+        }
         listEl.appendChild(item);
       });
     });
 
-    document.getElementById('btnStart').onclick = () => {
-      if (!currentRoomCode) return;
-      socket.emit('start_song', { roomCode: currentRoomCode });
-    };
-
-    document.getElementById('btnStop').onclick = () => {
-      if (!currentRoomCode) return;
-      socket.emit('stop_song', { roomCode: currentRoomCode });
-    };
-
-    document.getElementById('btnAuto').onclick = () => {
-      if (!currentRoomCode) return;
-      socket.emit('auto_assign_parts', { roomCode: currentRoomCode });
-    };
-
-    socket.on('song_start', ({ serverStartTime, bpm, countInBeats }) => {
+    socket.on('song_start', ({ serverStartTime, bpm, countInBeats, mode }) => {
       clearInterval(statusTimer);
+      stopAccompaniment();
+
+      if (mode === 'bells' && document.getElementById('chkAccomp').checked) {
+        startAccompaniment(serverStartTime, bpm, countInBeats);
+      }
+
       const secPerBeat = 60 / bpm;
       const banner = document.getElementById('statusBanner');
 
@@ -308,8 +881,8 @@
             banner.textContent = `預備倒數：${countNum}`;
           } else {
             const songBeat = Math.floor(beatFloat - countInBeats);
-            if (songBeat >= 64) {
-              banner.textContent = '演奏完成！';
+            if (songBeat >= window.SONG_DATA.totalBeats) {
+              banner.textContent = '🎉 演奏完成！';
               clearInterval(statusTimer);
             } else {
               const bar = Math.floor(songBeat / 4) + 1;
@@ -323,7 +896,31 @@
 
     socket.on('song_stop', () => {
       clearInterval(statusTimer);
+      stopAccompaniment();
       document.getElementById('statusBanner').textContent = '已停止';
+    });
+
+    socket.on('scores_update', ({ scores }) => {
+      const card = document.getElementById('scoreCard');
+      const tbody = document.getElementById('scoreBody');
+      if (!scores || scores.length === 0) {
+        card.classList.add('hidden');
+        tbody.innerHTML = '';
+        return;
+      }
+
+      tbody.innerHTML = '';
+      scores.forEach((s) => {
+        const rate = s.total > 0 ? Math.round((s.hit / s.total) * 100) : 0;
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td style="font-weight:700;">${s.name}</td>
+          <td>${s.hit} / ${s.total}</td>
+          <td class="score-rate">${rate}%</td>
+        `;
+        tbody.appendChild(tr);
+      });
+      card.classList.remove('hidden');
     });
   </script>
 </body>

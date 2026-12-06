@@ -2,6 +2,7 @@ const express = require('express');
 const http = require('http');
 const path = require('path');
 const { Server } = require('socket.io');
+const SONG_DATA = require('./public/song.js');
 
 const app = express();
 const server = http.createServer(app);
@@ -11,15 +12,20 @@ const io = new Server(server, {
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// 房間資料存在記憶體中
+// 從 song.js 旋律自動統計出來的音高陣列（例如 ['C5', 'D5', 'E5', 'F5', 'G5']）
+const MELODY_PITCHES = SONG_DATA.melodyPitches;
+const PARTS = ['melody', 'harmony', 'bass', 'drums'];
+
 // rooms[roomCode] = {
 //   conductorSocketId: string,
-//   students: Map<studentName, { name, part, socketId, connected }>,
+//   mode: 'listen' | 'bells',
+//   tempoRatio: number (0.5 ~ 1.0),
+//   students: Map<studentName, { name, part, bellPitches: string[], socketId, connected }>,
+//   scores: Map<studentName, { name, hit, total }>,
 //   isPlaying: boolean,
 //   createdAt: number
 // }
 const rooms = new Map();
-const PARTS = ['melody', 'harmony', 'bass', 'drums'];
 
 function generateRoomCode() {
   let code;
@@ -29,22 +35,98 @@ function generateRoomCode() {
   return code;
 }
 
+function clampTempoRatio(val, fallback = 1.0) {
+  const num = Number(val);
+  if (Number.isNaN(num)) return fallback;
+  return Math.max(0.5, Math.min(1.0, Math.round(num * 100) / 100));
+}
+
+// 依目前連線學生數均分手搖鈴音高，並盡量保留學生原本的音高
+function reassignBellPitches(room) {
+  const connected = Array.from(room.students.values()).filter((s) => s.connected);
+  if (connected.length === 0) return;
+
+  const P = MELODY_PITCHES.length;
+  const N = connected.length;
+
+  if (N < P) {
+    // 人數少於音高數：每人拿多個音，輪流均分確保每個音至少 1 人
+    connected.forEach((s) => { s.bellPitches = []; });
+    MELODY_PITCHES.forEach((pitch, idx) => {
+      connected[idx % N].bellPitches.push(pitch);
+    });
+  } else {
+    // 人數 >= 音高數：每人拿 1 個音，盡量均分且優先保留原本已分到的音
+    const maxPerPitch = Math.ceil(N / P);
+    const pitchCounts = {};
+    MELODY_PITCHES.forEach((p) => { pitchCounts[p] = 0; });
+
+    const unassigned = [];
+    connected.forEach((s) => {
+      const prev = (Array.isArray(s.bellPitches) && s.bellPitches.length === 1)
+        ? s.bellPitches[0]
+        : null;
+      if (prev && pitchCounts[prev] !== undefined && pitchCounts[prev] < maxPerPitch) {
+        s.bellPitches = [prev];
+        pitchCounts[prev]++;
+      } else {
+        s.bellPitches = [];
+        unassigned.push(s);
+      }
+    });
+
+    // 把剩下還沒分到音的學生，依序分給目前人數最少的音高
+    unassigned.forEach((s) => {
+      let bestPitch = MELODY_PITCHES[0];
+      let minCount = Infinity;
+      for (const p of MELODY_PITCHES) {
+        if (pitchCounts[p] < minCount) {
+          minCount = pitchCounts[p];
+          bestPitch = p;
+        }
+      }
+      s.bellPitches = [bestPitch];
+      pitchCounts[bestPitch]++;
+    });
+  }
+
+  // 通知每位連線中的學生最新的音高
+  connected.forEach((s) => {
+    if (s.socketId) {
+      io.to(s.socketId).emit('bells_assigned', { bellPitches: s.bellPitches });
+    }
+  });
+}
+
 function getRoomSummary(room) {
   const studentList = [];
   const counts = { melody: 0, harmony: 0, bass: 0, drums: 0, unassigned: 0 };
+  const pitchCounts = {};
+  MELODY_PITCHES.forEach((p) => { pitchCounts[p] = 0; });
 
   for (const s of room.students.values()) {
     if (s.connected) {
-      studentList.push({ name: s.name, part: s.part });
+      studentList.push({
+        name: s.name,
+        part: s.part,
+        bellPitches: s.bellPitches || []
+      });
       if (s.part && counts[s.part] !== undefined) {
         counts[s.part]++;
       } else {
         counts.unassigned++;
       }
+      (s.bellPitches || []).forEach((p) => {
+        if (pitchCounts[p] !== undefined) pitchCounts[p]++;
+      });
     }
   }
 
   return {
+    mode: room.mode,
+    tempoRatio: room.tempoRatio,
+    melodyPitches: MELODY_PITCHES,
+    pitchCounts,
     totalConnected: studentList.length,
     counts,
     students: studentList,
@@ -55,8 +137,17 @@ function getRoomSummary(room) {
 function broadcastRoomUpdate(roomCode) {
   const room = rooms.get(roomCode);
   if (!room) return;
-  const summary = getRoomSummary(room);
-  io.to(roomCode).emit('room_update', summary);
+  io.to(roomCode).emit('room_update', getRoomSummary(room));
+}
+
+function sendScoresToConductor(room) {
+  if (!room.conductorSocketId) return;
+  const list = Array.from(room.scores.values()).sort((a, b) => {
+    const rateA = a.total > 0 ? a.hit / a.total : 0;
+    const rateB = b.total > 0 ? b.hit / b.total : 0;
+    return rateB - rateA;
+  });
+  io.to(room.conductorSocketId).emit('scores_update', { scores: list });
 }
 
 io.on('connection', (socket) => {
@@ -73,7 +164,10 @@ io.on('connection', (socket) => {
     const roomCode = generateRoomCode();
     rooms.set(roomCode, {
       conductorSocketId: socket.id,
+      mode: 'listen',
+      tempoRatio: 1.0,
       students: new Map(),
+      scores: new Map(),
       isPlaying: false,
       createdAt: Date.now()
     });
@@ -83,7 +177,7 @@ io.on('connection', (socket) => {
     socket.data.roomCode = roomCode;
 
     if (typeof callback === 'function') {
-      callback({ ok: true, roomCode });
+      callback({ ok: true, roomCode, mode: 'listen', tempoRatio: 1.0 });
     }
     broadcastRoomUpdate(roomCode);
   });
@@ -105,12 +199,57 @@ io.on('connection', (socket) => {
     socket.data.roomCode = cleanCode;
 
     if (typeof callback === 'function') {
-      callback({ ok: true, roomCode: cleanCode });
+      callback({
+        ok: true,
+        roomCode: cleanCode,
+        mode: room.mode,
+        tempoRatio: room.tempoRatio
+      });
     }
     broadcastRoomUpdate(cleanCode);
+    sendScoresToConductor(room);
   });
 
-  // 3. 學生加入房間（支援同名斷線重連回到原本聲部）
+  // 2-2. 老師切換模式（listen / bells）
+  socket.on('set_mode', ({ roomCode, mode, tempoRatio }) => {
+    const room = rooms.get(roomCode);
+    if (!room || room.conductorSocketId !== socket.id) return;
+    if (mode !== 'listen' && mode !== 'bells') return;
+
+    room.mode = mode;
+    if (tempoRatio !== undefined) {
+      room.tempoRatio = clampTempoRatio(tempoRatio, mode === 'bells' ? 0.7 : 1.0);
+    } else {
+      room.tempoRatio = mode === 'bells' ? 0.7 : 1.0;
+    }
+
+    // 切換模式時先停止演奏，避免畫面錯亂
+    if (room.isPlaying) {
+      room.isPlaying = false;
+      io.to(roomCode).emit('song_stop');
+    }
+
+    if (mode === 'bells') {
+      reassignBellPitches(room);
+    }
+
+    io.to(roomCode).emit('mode_changed', {
+      mode: room.mode,
+      tempoRatio: room.tempoRatio
+    });
+    broadcastRoomUpdate(roomCode);
+  });
+
+  // 2-3. 老師調整速度比例
+  socket.on('set_tempo', ({ roomCode, tempoRatio }) => {
+    const room = rooms.get(roomCode);
+    if (!room || room.conductorSocketId !== socket.id) return;
+
+    room.tempoRatio = clampTempoRatio(tempoRatio, room.tempoRatio);
+    broadcastRoomUpdate(roomCode);
+  });
+
+  // 3. 學生加入房間（支援同名斷線重連回到原本聲部與原本手搖鈴音高）
   socket.on('join_room', ({ roomCode, name }, callback) => {
     const cleanCode = String(roomCode || '').trim();
     const cleanName = String(name || '').trim();
@@ -124,15 +263,17 @@ io.on('connection', (socket) => {
 
     const room = rooms.get(cleanCode);
     let student = room.students.get(cleanName);
+    const isReconnect = Boolean(student);
 
     if (student) {
-      // 同名重連：保留原本聲部，更新 socketId
+      // 同名重連：保留原本聲部與已分到的手搖鈴音高
       student.socketId = socket.id;
       student.connected = true;
     } else {
       student = {
         name: cleanName,
         part: null,
+        bellPitches: [],
         socketId: socket.id,
         connected: true
       };
@@ -144,17 +285,47 @@ io.on('connection', (socket) => {
     socket.data.roomCode = cleanCode;
     socket.data.studentName = cleanName;
 
+    // 手搖鈴模式下：若未在演奏中，自動重新分配（會優先保留重連學生的原本音高）
+    // 若正在演奏中，則不打亂其他人，保留重連學生的原音高；全新加入者給目前人數最少的音高
+    if (room.mode === 'bells') {
+      if (!room.isPlaying) {
+        reassignBellPitches(room);
+      } else if (!isReconnect || !student.bellPitches || student.bellPitches.length === 0) {
+        const counts = {};
+        MELODY_PITCHES.forEach((p) => { counts[p] = 0; });
+        for (const s of room.students.values()) {
+          if (s.connected) {
+            (s.bellPitches || []).forEach((p) => {
+              if (counts[p] !== undefined) counts[p]++;
+            });
+          }
+        }
+        let bestPitch = MELODY_PITCHES[0];
+        let minC = Infinity;
+        for (const p of MELODY_PITCHES) {
+          if (counts[p] < minC) {
+            minC = counts[p];
+            bestPitch = p;
+          }
+        }
+        student.bellPitches = [bestPitch];
+      }
+    }
+
     callback?.({
       ok: true,
       roomCode: cleanCode,
       name: cleanName,
-      part: student.part
+      part: student.part,
+      bellPitches: student.bellPitches || [],
+      mode: room.mode,
+      tempoRatio: room.tempoRatio
     });
 
     broadcastRoomUpdate(cleanCode);
   });
 
-  // 4. 老師指定單一學生聲部
+  // 4. 老師指定單一學生聲部（聆聽合奏模式）
   socket.on('assign_part', ({ roomCode, studentName, part }) => {
     const room = rooms.get(roomCode);
     if (!room || room.conductorSocketId !== socket.id) return;
@@ -169,7 +340,7 @@ io.on('connection', (socket) => {
     broadcastRoomUpdate(roomCode);
   });
 
-  // 5. 老師按下「自動輪流分配」
+  // 5. 老師按下「自動輪流分配」（聆聽合奏模式）
   socket.on('auto_assign_parts', ({ roomCode }) => {
     const room = rooms.get(roomCode);
     if (!room || room.conductorSocketId !== socket.id) return;
@@ -187,18 +358,37 @@ io.on('connection', (socket) => {
     broadcastRoomUpdate(roomCode);
   });
 
-  // 6. 老師按下「開始」：廣播 2 秒後的精準伺服器啟動時間
-  socket.on('start_song', ({ roomCode }) => {
+  // 6. 老師按下「開始」：廣播 2 秒後的精準伺服器啟動時間與計算後的 BPM
+  socket.on('start_song', ({ roomCode, tempoRatio }) => {
     const room = rooms.get(roomCode);
     if (!room || room.conductorSocketId !== socket.id) return;
 
+    if (tempoRatio !== undefined) {
+      room.tempoRatio = clampTempoRatio(tempoRatio, room.tempoRatio);
+    }
+
+    if (room.mode === 'bells') {
+      // 確保所有連線學生都有音高
+      const needsAssign = Array.from(room.students.values())
+        .some((s) => s.connected && (!s.bellPitches || s.bellPitches.length === 0));
+      if (needsAssign) {
+        reassignBellPitches(room);
+      }
+    }
+
     room.isPlaying = true;
-    // 預留 2000 毫秒讓所有裝置收到封包並完成初始排程，接著進入 4 拍倒數
+    room.scores.clear();
+    sendScoresToConductor(room);
+
+    const bpm = Math.round(SONG_DATA.bpm * room.tempoRatio * 10) / 10;
     const serverStartTime = Date.now() + 2000;
+
     io.to(roomCode).emit('song_start', {
       serverStartTime,
-      bpm: 120,
-      countInBeats: 4
+      bpm,
+      countInBeats: 4,
+      mode: room.mode,
+      tempoRatio: room.tempoRatio
     });
     broadcastRoomUpdate(roomCode);
   });
@@ -213,7 +403,22 @@ io.on('connection', (socket) => {
     broadcastRoomUpdate(roomCode);
   });
 
-  // 8. 斷線處理
+  // 8. 學生回報手搖鈴成績
+  socket.on('report_score', ({ roomCode, name, hit, total }) => {
+    const code = roomCode || socket.data.roomCode;
+    const sName = name || socket.data.studentName;
+    if (!code || !sName || !rooms.has(code)) return;
+
+    const room = rooms.get(code);
+    room.scores.set(sName, {
+      name: sName,
+      hit: Math.max(0, Number(hit) || 0),
+      total: Math.max(0, Number(total) || 0)
+    });
+    sendScoresToConductor(room);
+  });
+
+  // 9. 斷線處理
   socket.on('disconnect', () => {
     const { role, roomCode, studentName } = socket.data;
     if (!roomCode || !rooms.has(roomCode)) return;
@@ -221,20 +426,22 @@ io.on('connection', (socket) => {
     const room = rooms.get(roomCode);
     if (role === 'student' && studentName) {
       const student = room.students.get(studentName);
-      // 僅在目前 socketId 吻合時才標記離線（避免舊連線蓋掉剛重連的新連線）
       if (student && student.socketId === socket.id) {
         student.connected = false;
+        // 手搖鈴模式且未在演奏時，重新分配音高避免缺音（離線學生的 bellPitches 仍保留供重連沿用）
+        if (room.mode === 'bells' && !room.isPlaying) {
+          reassignBellPitches(room);
+        }
         broadcastRoomUpdate(roomCode);
       }
     } else if (role === 'conductor' && room.conductorSocketId === socket.id) {
-      // 老師暫時斷線時先停止播放，但保留房間以便重連取回控制權
       room.isPlaying = false;
       io.to(roomCode).emit('song_stop');
     }
   });
 });
 
-// 定期清理超過 3 小時的舊房間，避免記憶體堆積
+// 定期清理超過 3 小時的舊房間
 setInterval(() => {
   const now = Date.now();
   for (const [code, room] of rooms.entries()) {

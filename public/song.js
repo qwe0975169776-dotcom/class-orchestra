@@ -1,7 +1,7 @@
-// 《聖誕鈴聲》(Jingle Bells) 副歌，C 大調，4/4 拍，BPM 120，共 16 小節（64 拍）
-// 格式：{ t: 起始拍數(從0開始), dur: 長度(拍), note: 音高字串或陣列 }
+// 《聖誕鈴聲》(Jingle Bells) 副歌，C 大調，4/4 拍，原速 BPM 120，共 16 小節（64 拍）
+// 同時支援瀏覽器 (window.SONG_DATA) 與 Node.js (require('./public/song.js'))
 
-window.SONG_DATA = (function () {
+(function (root) {
   const melody = [
     // 第 1 小節 (0~3)：Jin-gle bells
     { t: 0, dur: 0.9, note: 'E5' },
@@ -95,7 +95,6 @@ window.SONG_DATA = (function () {
     G7: 'G3'
   };
 
-  // 和聲：每小節第 1、3 拍彈和弦；最後一小節長音收尾
   const harmony = [];
   const bass = [];
   chordProgression.forEach((chordName, barIndex) => {
@@ -112,12 +111,10 @@ window.SONG_DATA = (function () {
     }
   });
 
-  // 鼓：每小節 1、3 拍大鼓(kick)，2、4 拍小鼓(snare)，八分音符腳踏鈸(hihat)
   const drums = [];
   for (let bar = 0; bar < 16; bar++) {
     const b = bar * 4;
     if (bar === 15) {
-      // 最後一小節第 1 拍重擊收尾
       drums.push({ t: b, dur: 0.2, note: 'kick' });
       drums.push({ t: b, dur: 0.2, note: 'snare' });
       drums.push({ t: b, dur: 0.1, note: 'hihat' });
@@ -131,27 +128,67 @@ window.SONG_DATA = (function () {
       drums.push({ t: b + eighth * 0.5, dur: 0.08, note: 'hihat' });
     }
   }
-  // 確保鼓組資料依時間順序排列
   drums.sort((a, b) => a.t - b.t);
 
-  // 音名轉頻率 (Hz)，例如 "C4" -> 261.63
-  function noteToFreq(noteName) {
+  function noteToMidi(noteName) {
     const match = /^([A-G])(#|b)?(\d)$/.exec(noteName);
-    if (!match) return 440;
+    if (!match) return 69;
     const noteMap = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
     let semitone = noteMap[match[1]];
     if (match[2] === '#') semitone += 1;
     if (match[2] === 'b') semitone -= 1;
     const octave = parseInt(match[3], 10);
-    const midi = (octave + 1) * 12 + semitone;
-    return 440 * Math.pow(2, (midi - 69) / 12);
+    return (octave + 1) * 12 + semitone;
   }
 
-  return {
+  function noteToFreq(noteName) {
+    return 440 * Math.pow(2, (noteToMidi(noteName) - 69) / 12);
+  }
+
+  // 自動統計旋律中出現的不重複音高，並依音高由低到高排序
+  const melodyPitches = Array.from(new Set(melody.map((n) => n.note)))
+    .sort((a, b) => noteToMidi(a) - noteToMidi(b));
+
+  // 唱名與彩虹手搖鈴標準配色（C紅、D橘、E黃、F綠、G藍、A靛、B紫）
+  const NOTE_META = {
+    C: { solfege: 'Do', color: '#e11d48', ring: '#fda4af' },
+    D: { solfege: 'Re', color: '#ea580c', ring: '#fdba74' },
+    E: { solfege: 'Mi', color: '#ca8a04', ring: '#fde047' },
+    F: { solfege: 'Fa', color: '#16a34a', ring: '#86efac' },
+    G: { solfege: 'Sol', color: '#2563eb', ring: '#93c5fd' },
+    A: { solfege: 'La', color: '#4f46e5', ring: '#a5b4fc' },
+    B: { solfege: 'Si', color: '#9333ea', ring: '#d8b4fe' }
+  };
+
+  function getNoteInfo(noteName) {
+    const match = /^([A-G])(#|b)?(\d)$/.exec(noteName);
+    const letter = match ? match[1] : 'C';
+    const accidental = (match && match[2]) ? match[2] : '';
+    const meta = NOTE_META[letter] || NOTE_META.C;
+    return {
+      note: noteName,
+      letter: letter + accidental,
+      solfege: meta.solfege + accidental,
+      label: `${meta.solfege}${accidental} (${letter}${accidental})`,
+      color: meta.color,
+      ring: meta.ring
+    };
+  }
+
+  const SONG_DATA = {
     title: '聖誕鈴聲 (Jingle Bells)',
     bpm: 120,
     totalBeats: 64,
+    melodyPitches,
     parts: { melody, harmony, bass, drums },
-    noteToFreq
+    noteToMidi,
+    noteToFreq,
+    getNoteInfo
   };
-})();
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = SONG_DATA;
+  } else {
+    root.SONG_DATA = SONG_DATA;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
