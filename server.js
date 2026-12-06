@@ -234,9 +234,8 @@ io.on('connection', (socket) => {
       io.to(roomCode).emit('song_stop');
     }
 
-    if (mode === 'bells') {
-      reassignBellPitches(room);
-    }
+    // 兩種模式都分配鈴音，聆聽模式的示範鈴才能標出「你的鈴」
+    reassignBellPitches(room);
 
     io.to(roomCode).emit('mode_changed', {
       mode: room.mode,
@@ -292,7 +291,7 @@ io.on('connection', (socket) => {
 
     // 手搖鈴模式下：若未在演奏中，自動重新分配（會優先保留重連學生的原本音高）
     // 若正在演奏中，則不打亂其他人，保留重連學生的原音高；全新加入者給目前人數最少的音高
-    if (room.mode === 'bells') {
+    if (room.mode === 'bells' || room.mode === 'listen') {
       if (!room.isPlaying) {
         reassignBellPitches(room);
       } else if (!isReconnect || !student.bellPitches || student.bellPitches.length === 0) {
@@ -372,7 +371,7 @@ io.on('connection', (socket) => {
       room.tempoRatio = clampTempoRatio(tempoRatio, room.tempoRatio);
     }
 
-    if (room.mode === 'bells') {
+    if (room.mode === 'bells' || room.mode === 'listen') {
       // 確保所有連線學生都有音高
       const needsAssign = Array.from(room.students.values())
         .some((s) => s.connected && (!s.bellPitches || s.bellPitches.length === 0));
@@ -434,7 +433,7 @@ io.on('connection', (socket) => {
       if (student && student.socketId === socket.id) {
         student.connected = false;
         // 手搖鈴模式且未在演奏時，重新分配音高避免缺音（離線學生的 bellPitches 仍保留供重連沿用）
-        if (room.mode === 'bells' && !room.isPlaying) {
+        if ((room.mode === 'bells' || room.mode === 'listen') && !room.isPlaying) {
           reassignBellPitches(room);
         }
         broadcastRoomUpdate(roomCode);
