@@ -319,20 +319,45 @@
       justify-content: center;
     }
 
-    /* 淺色羊皮紙上的高對比收縮提示圈 */
+    /* 淺色羊皮紙上的高對比收縮提示圈（6px 深紅＋奶油外描邊） */
     .bell-ring {
       position: absolute;
       inset: 0;
       border-radius: 50%;
-      border: 7px solid #6b1d22 !important;
+      border: 6px solid #7a141c !important;
       box-shadow:
-        0 0 0 2.5px rgba(255, 248, 232, 0.92),
-        0 0 14px rgba(107, 29, 34, 0.55);
+        0 0 0 2.5px rgba(255, 248, 232, 0.95),
+        0 0 12px rgba(90, 20, 24, 0.45);
       pointer-events: none;
       opacity: 0;
       transform: scale(1.9);
       will-change: transform, opacity;
       z-index: 3;
+      transition: border-color 0.05s, box-shadow 0.05s;
+    }
+
+    /* 縮圈與打擊點重合瞬間的閃光效果 */
+    .bell-ring.ring-flash {
+      border: 8px solid #fffbeb !important;
+      box-shadow:
+        0 0 0 4px #b45309,
+        0 0 22px 8px rgba(254, 240, 138, 0.98),
+        0 0 38px 12px rgba(180, 83, 9, 0.8);
+      opacity: 1 !important;
+    }
+
+    /* 黃色 Mi 鈴鐺文字加深色外框，提升對比 */
+    .bell-btn[data-letter="E"] .solfege,
+    .bell-btn[data-letter="E"] .note-letter {
+      color: #fffef5;
+      -webkit-text-stroke: 1.5px #3b220c;
+      paint-order: stroke fill;
+      text-shadow:
+        -1.5px -1.5px 0 #3b220c,
+         1.5px -1.5px 0 #3b220c,
+        -1.5px  1.5px 0 #3b220c,
+         1.5px  1.5px 0 #3b220c,
+         0 2px 4px rgba(38, 20, 6, 0.65);
     }
     .bell-btn {
       position: relative;
@@ -1184,6 +1209,7 @@
 
         const btn = document.createElement('button');
         btn.className = 'bell-btn';
+        btn.dataset.letter = info.letter;
         btn.style.background = info.color;
         btn.innerHTML = `
           <span class="solfege">${info.solfege}</span>
@@ -1219,7 +1245,7 @@
 
       for (const dom of bellDomMap.values()) {
         dom.btn.classList.remove('now-glow');
-        dom.rings.forEach((r) => { r.style.opacity = '0'; });
+        dom.rings.forEach((r) => { r.style.opacity = '0'; r.classList.remove('ring-flash'); });
       }
 
       document.getElementById('beatLamp').classList.remove('beat-on');
@@ -1441,11 +1467,15 @@
               if (timeLeft <= 0.12 && timeLeft >= -0.18) {
                 shouldGlow = true;
               }
+              const isHitMoment = timeLeft <= 0.08 && timeLeft >= -0.12;
+              ring.classList.toggle('ring-flash', isHitMoment);
+
               const progress = Math.max(0, Math.min(1, 1 - timeLeft / PREVIEW_SEC));
               const scale = 1.9 - 0.9 * progress;
               ring.style.transform = `scale(${scale.toFixed(3)})`;
-              ring.style.opacity = timeLeft < -0.15 ? '0' : String(0.35 + 0.65 * progress);
+              ring.style.opacity = timeLeft < -0.15 ? '0' : String(0.45 + 0.55 * progress);
             } else {
+              ring.classList.remove('ring-flash');
               ring.style.opacity = '0';
             }
           });
@@ -1460,7 +1490,7 @@
           }
           for (const dom of bellDomMap.values()) {
             dom.btn.classList.remove('now-glow');
-            dom.rings.forEach((r) => { r.style.opacity = '0'; });
+            dom.rings.forEach((r) => { r.style.opacity = '0'; r.classList.remove('ring-flash'); });
           }
 
           const rate = bellTotalCount > 0 ? Math.round((bellHitCount / bellTotalCount) * 100) : 100;
