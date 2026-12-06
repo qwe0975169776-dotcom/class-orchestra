@@ -12,6 +12,11 @@ const io = new Server(server, {
 
 app.use(express.static(path.join(__dirname, 'public')));
 
+// 背景圖（放在專案根目錄）
+for (const f of ['bg-landscape.jpg', 'bg-portrait.jpg']) {
+  app.get('/' + f, (req, res) => res.sendFile(path.join(__dirname, f)));
+}
+
 // 從 song.js 旋律自動統計出來的音高陣列（例如 ['C5', 'D5', 'E5', 'F5', 'G5']）
 const MELODY_PITCHES = SONG_DATA.melodyPitches;
 const PARTS = ['melody', 'harmony', 'bass', 'drums'];
