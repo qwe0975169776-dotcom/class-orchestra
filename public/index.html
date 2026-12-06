@@ -153,6 +153,26 @@
       background: linear-gradient(180deg, #4a3222, #362317);
       box-shadow: 0 6px 18px rgba(54, 35, 23, 0.28);
     }
+
+    /* 首頁背景音樂按鈕（需要點一下才會出聲，瀏覽器才允許播放） */
+    .bgm-btn {
+      position: relative;
+      z-index: 1;
+      margin-top: 22px;
+      width: 100%;
+      padding: 14px 18px;
+      border-radius: 999px;
+      border: 1.5px solid #b99a6b;
+      background: rgba(255, 248, 232, 0.95);
+      color: #5e1d22;
+      font-size: 1.05rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 6px 16px rgba(59, 42, 26, 0.14);
+    }
+    .bgm-btn:active {
+      transform: scale(0.98);
+    }
   </style>
 </head>
 <body>
@@ -174,6 +194,31 @@
         <span class="role-desc">輸入代碼加入合奏或手搖鈴</span>
       </a>
     </div>
+
+    <button id="bgmBtn" class="bgm-btn" type="button">🎵 按一下開始音樂</button>
+    <audio id="bgmAudio" src="/bgm.mp3" loop preload="auto"></audio>
   </main>
+
+  <script>
+    (function () {
+      var audio = document.getElementById('bgmAudio');
+      var btn = document.getElementById('bgmBtn');
+      var LABEL_PLAY = '🎵 按一下開始音樂';
+      var LABEL_STOP = '🔇 關閉音樂';
+
+      btn.addEventListener('click', function () {
+        if (audio.paused) {
+          audio.play().then(function () {
+            btn.textContent = LABEL_STOP;
+          }).catch(function () {
+            btn.textContent = '⚠️ 無法播放，請再按一次';
+          });
+        } else {
+          audio.pause();
+          btn.textContent = LABEL_PLAY;
+        }
+      });
+    })();
+  </script>
 </body>
 </html>
