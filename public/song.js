@@ -186,6 +186,32 @@
     getNoteInfo
   };
 
+  // ---- 多曲目支援：聖誕鈴聲 + songs.js 內的曲目 ----
+  const REGISTRY = {
+    jingle: { id: 'jingle', title: SONG_DATA.title, bpm: SONG_DATA.bpm, totalBeats: SONG_DATA.totalBeats, melodyPitches, parts: { melody, harmony, bass, drums } }
+  };
+  const ORDER = ['jingle'];
+  let rawList = [];
+  try {
+    rawList = (typeof module !== 'undefined' && module.exports) ? require('./songs.js') : (root.SONG_LIST || []);
+  } catch (e) { rawList = []; }
+  rawList.forEach(function (s) {
+    const pitches = Array.from(new Set(s.melody.map(function (n) { return n.note; })))
+      .sort(function (a, b) { return noteToMidi(a) - noteToMidi(b); });
+    REGISTRY[s.id] = { id: s.id, title: s.title, bpm: s.bpm, totalBeats: s.totalBeats, melodyPitches: pitches, parts: { melody: s.melody, harmony: s.harmony, bass: s.bass, drums: s.drums } };
+    ORDER.push(s.id);
+  });
+  SONG_DATA.id = 'jingle';
+  SONG_DATA.songs = REGISTRY;
+  SONG_DATA.songList = ORDER.map(function (id) { return { id: id, title: REGISTRY[id].title }; });
+  SONG_DATA.setSong = function (id) {
+    const s = REGISTRY[id];
+    if (!s) return false;
+    SONG_DATA.id = id; SONG_DATA.title = s.title; SONG_DATA.bpm = s.bpm; SONG_DATA.totalBeats = s.totalBeats;
+    SONG_DATA.melodyPitches = s.melodyPitches; SONG_DATA.parts = s.parts;
+    return true;
+  };
+
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = SONG_DATA;
   } else {

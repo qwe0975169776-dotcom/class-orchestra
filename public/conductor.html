@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>指揮台 - 全班手機樂團</title>
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/songs.js"></script>
   <script src="/song.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/webaudiofont@2.0.5/npm/dist/WebAudioFontPlayer.min.js"></script>
@@ -356,7 +357,7 @@
   <div class="bg-layer" aria-hidden="true"></div>
 
   <div class="page-wrap">
-    <h1>🎼 指揮台（聖誕鈴聲）</h1>
+    <h1>🎼 指揮台</h1>
 
     <!-- 模式切換 -->
     <div class="card">
@@ -364,6 +365,12 @@
         <button id="btnModeListen" class="mode-btn active">🎧 聆聽合奏</button>
         <button id="btnModeBells" class="mode-btn">🔔 手搖鈴</button>
       </div>
+    </div>
+
+    <!-- 選曲 -->
+    <div class="card">
+      <label for="songSelect" style="display:block; font-weight:800; margin-bottom:8px;">🎵 選曲</label>
+      <select id="songSelect" style="width:100%; font-size:1.2rem; font-weight:800; padding:12px; border-radius:12px; border:1.5px solid #b99a6b; background:#fff8e8; color:#3b2a1a; font-family:inherit;"></select>
     </div>
 
     <!-- 房間資訊 -->
@@ -948,12 +955,34 @@
       new QRCode(qrEl, { text: url, width: 180, height: 180 });
     }
 
+    function applySongUI(songId) {
+      if (!songId || !window.SONG_DATA.setSong(songId)) return;
+      const sel = document.getElementById('songSelect');
+      if (sel) sel.value = songId;
+      const sl = document.getElementById('tempoSlider');
+      updateTempoUI(sl ? sl.value / 100 : 1.0);
+    }
+
+    (function initSongSelect() {
+      const sel = document.getElementById('songSelect');
+      (window.SONG_DATA.songList || []).forEach((s) => {
+        const o = document.createElement('option');
+        o.value = s.id; o.textContent = s.title;
+        sel.appendChild(o);
+      });
+      sel.onchange = () => {
+        applySongUI(sel.value);
+        if (currentRoomCode) socket.emit('set_song', { roomCode: currentRoomCode, songId: sel.value });
+      };
+    })();
+
     function createNewRoom() {
       socket.emit('create_room', (res) => {
         if (res && res.ok) {
           renderRoomInfo(res.roomCode);
           updateModeUI(res.mode || 'listen');
           updateTempoUI(res.tempoRatio || 1.0);
+          applySongUI(res.songId || 'jingle');
         }
       });
     }
@@ -967,6 +996,7 @@
             renderRoomInfo(res.roomCode);
             updateModeUI(res.mode || 'listen');
             updateTempoUI(res.tempoRatio || 1.0);
+            applySongUI(res.songId || 'jingle');
           } else {
             sessionStorage.removeItem(ROOM_STORAGE_KEY);
             currentRoomCode = null;

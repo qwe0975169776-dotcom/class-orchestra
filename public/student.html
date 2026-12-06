@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>學生演奏台 - 全班手機樂團</title>
   <script src="/socket.io/socket.io.js"></script>
+  <script src="/songs.js"></script>
   <script src="/song.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/webaudiofont@2.0.5/npm/dist/WebAudioFontPlayer.min.js"></script>
   <style>
@@ -249,8 +250,8 @@
       color: #7a5c3e;
     }
     .lamp {
-      width: 64px;
-      height: 64px;
+      width: min(64px, 13.5vw);
+      height: min(64px, 13.5vw);
       border-radius: 50%;
       background: #e5d5b5;
       border: 4px solid #b99a6b;
@@ -1225,6 +1226,8 @@
       const mySet = new Set(myBellPitches);
       const totalHits = window.SONG_DATA.parts.melody.filter((n) => mySet.has(n.note)).length;
       countEl.textContent = myBellPitches.length > 0 ? ('你的鈴整首要按 ' + totalHits + ' 次') : '等待老師分配你的鈴...';
+      const titleEl = document.querySelector('.demo-bells-title');
+      if (titleEl) titleEl.textContent = '🔔 ' + window.SONG_DATA.title + '・旋律示範鈴';
       row.innerHTML = '';
       demoBellDomMap.clear();
       allPitches.forEach((pitch) => {
@@ -1683,6 +1686,7 @@
         document.getElementById('dispRoom').textContent = joinedRoom;
         document.getElementById('dispName').textContent = studentName;
 
+        if (res.songId) window.SONG_DATA.setSong(res.songId);
         applyMode(res.mode || 'listen');
         renderPart(res.part);
         renderBells(res.bellPitches || []);
@@ -1718,7 +1722,13 @@
       renderBells(bellPitches);
     });
 
-    socket.on('song_start', ({ serverStartTime, bpm, countInBeats, mode }) => {
+    socket.on('song_changed', ({ songId }) => {
+      window.SONG_DATA.setSong(songId);
+      renderDemoBells();
+    });
+
+    socket.on('song_start', ({ serverStartTime, bpm, countInBeats, mode, songId }) => {
+      if (songId) window.SONG_DATA.setSong(songId);
       startPlayback(serverStartTime, bpm, countInBeats, mode);
     });
 
