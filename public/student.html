@@ -458,6 +458,20 @@
       font-family: monospace;
       color: #5c432b;
     }
+  
+    /* 聆聽模式：五顆示範鈴 */
+    .demo-bells-box { background: rgba(255,248,232,0.88); border: 1.5px solid #b99a6b; border-radius: 18px; padding: 14px 12px 18px; text-align: center; box-shadow: 0 6px 18px rgba(59,42,26,0.12); pointer-events: none; }
+    .demo-bells-title { font-family: "Noto Serif TC","Songti TC","PMingLiU",Georgia,serif; font-size: 1.05rem; font-weight: 800; color: #7a5c3e; margin-bottom: 4px; }
+    .demo-bells-count { font-size: 1.25rem; font-weight: 900; color: #6b2429; margin-bottom: 14px; }
+    .demo-bells-row { display: flex; justify-content: center; align-items: flex-start; gap: 8px; flex-wrap: nowrap; }
+    .demo-bell-item { flex: 1 1 0; max-width: 76px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .demo-bell-circle { width: 64px; height: 64px; border-radius: 50%; border: 3px solid rgba(255,248,232,0.85); color: #fffaf0; font-weight: 900; display: flex; flex-direction: column; align-items: center; justify-content: center; filter: saturate(0.75); opacity: 0.78; text-shadow: 0 1px 2px rgba(38,22,10,0.65); box-shadow: 0 4px 10px rgba(59,42,26,0.22); transition: transform 0.08s, box-shadow 0.08s, opacity 0.08s, filter 0.08s; }
+    .demo-bell-circle .solfege { font-size: 1.15rem; line-height: 1.05; }
+    .demo-bell-circle .note-letter { font-size: 0.72rem; opacity: 0.95; }
+    .demo-bell-circle[data-letter="E"] .solfege, .demo-bell-circle[data-letter="E"] .note-letter { color: #fffef5; -webkit-text-stroke: 1px #3b220c; paint-order: stroke fill; text-shadow: -1px -1px 0 #3b220c, 1px -1px 0 #3b220c, -1px 1px 0 #3b220c, 1px 1px 0 #3b220c; }
+    .demo-bell-circle.is-mine { opacity: 1; border: 5px solid #3b2a1a; box-shadow: 0 0 0 2px #fff8e8, 0 5px 12px rgba(59,42,26,0.35); }
+    .demo-bell-circle.demo-lit { opacity: 1; filter: saturate(1.15) brightness(1.12); transform: scale(1.16); border-color: #fffbeb; box-shadow: 0 0 0 4px #b45309, 0 0 18px 6px rgba(254,240,138,0.95); }
+    .demo-mine-tag { font-size: 0.78rem; font-weight: 900; background: #6b2429; color: #fff8e8; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -510,6 +524,11 @@
             <span>發聲燈</span>
           </div>
         </div>
+      </div>
+      <div id="demoBellsBox" class="demo-bells-box">
+        <div class="demo-bells-title">🔔 旋律示範鈴（僅供觀看與聆聽）</div>
+        <div id="demoBellsCount" class="demo-bells-count">你的鈴整首要按 0 次</div>
+        <div id="demoBellsRow" class="demo-bells-row"></div>
       </div>
     </div>
 
@@ -664,11 +683,12 @@
       if (currentMode === 'bells') {
         return ['tubularBells'];
       }
-      if (myPart === 'melody') return ['flute'];
-      if (myPart === 'harmony') return ['strings'];
-      if (myPart === 'bass') return ['bass'];
-      if (myPart === 'drums') return ['kick', 'snare', 'hihat'];
-      return [];
+      const keys = ['tubularBells'];
+      if (myPart === 'melody') keys.push('flute');
+      else if (myPart === 'harmony') keys.push('strings');
+      else if (myPart === 'bass') keys.push('bass');
+      else if (myPart === 'drums') keys.push('kick', 'snare', 'hihat');
+      return keys;
     }
 
     function updateTimbreDebug(customText) {
@@ -1041,6 +1061,24 @@
       }
     }
 
+    function playHandbellAt(noteName, time, dest) {
+      const preset = loadedPresets.get('tubularBells');
+      if (wafPlayer && preset) {
+        wafPlayer.queueWaveTable(audioCtx, dest || bellWarmFilter || audioCtx.destination, preset, time, window.SONG_DATA.noteToMidi(noteName), 1.8, 0.48);
+      } else {
+        const freq = window.SONG_DATA.noteToFreq(noteName);
+        const target = dest || bellWarmFilter || audioCtx.destination;
+        const o1 = audioCtx.createOscillator(), g1 = audioCtx.createGain();
+        o1.type = 'sine'; o1.frequency.setValueAtTime(freq, time);
+        g1.gain.setValueAtTime(0.001, time); g1.gain.linearRampToValueAtTime(0.32, time + 0.006); g1.gain.exponentialRampToValueAtTime(0.001, time + 0.9);
+        o1.connect(g1); g1.connect(target); o1.start(time); o1.stop(time + 0.95);
+        const o2 = audioCtx.createOscillator(), g2 = audioCtx.createGain();
+        o2.type = 'sine'; o2.frequency.setValueAtTime(freq * 2, time);
+        g2.gain.setValueAtTime(0.001, time); g2.gain.linearRampToValueAtTime(0.12, time + 0.005); g2.gain.exponentialRampToValueAtTime(0.001, time + 0.35);
+        o2.connect(g2); g2.connect(target); o2.start(time); o2.stop(time + 0.38);
+      }
+    }
+
     function playClick(time, isAccent) {
       if (!audioCtx || !songMasterGain) return;
       const osc = audioCtx.createOscillator();
@@ -1125,6 +1163,7 @@
     let bellTotalCount = 0;
     let scoreReported = false;
     let bellDomMap = new Map();
+    let demoBellDomMap = new Map();
 
     function showBellFeedback(pitch, text, cssClass) {
       const dom = bellDomMap.get(pitch);
@@ -1178,8 +1217,36 @@
       updateBellsScoreUI();
     }
 
+    function renderDemoBells() {
+      const row = document.getElementById('demoBellsRow');
+      const countEl = document.getElementById('demoBellsCount');
+      if (!row || !countEl) return;
+      const allPitches = window.SONG_DATA.melodyPitches || [];
+      const mySet = new Set(myBellPitches);
+      const totalHits = window.SONG_DATA.parts.melody.filter((n) => mySet.has(n.note)).length;
+      countEl.textContent = myBellPitches.length > 0 ? ('你的鈴整首要按 ' + totalHits + ' 次') : '等待老師分配你的鈴...';
+      row.innerHTML = '';
+      demoBellDomMap.clear();
+      allPitches.forEach((pitch) => {
+        const info = window.SONG_DATA.getNoteInfo(pitch);
+        const isMine = mySet.has(pitch);
+        const item = document.createElement('div');
+        item.className = 'demo-bell-item';
+        const circle = document.createElement('div');
+        circle.className = 'demo-bell-circle' + (isMine ? ' is-mine' : '');
+        circle.dataset.letter = info.letter;
+        circle.style.background = info.color;
+        circle.innerHTML = '<span class="solfege">' + info.solfege + '</span><span class="note-letter">(' + info.letter + ')</span>';
+        item.appendChild(circle);
+        if (isMine) { const tag = document.createElement('div'); tag.className = 'demo-mine-tag'; tag.textContent = '你的鈴'; item.appendChild(tag); }
+        row.appendChild(item);
+        demoBellDomMap.set(pitch, circle);
+      });
+    }
+
     function renderBells(pitches) {
       myBellPitches = Array.isArray(pitches) ? pitches : [];
+      renderDemoBells();
       const grid = document.getElementById('bellsGrid');
       grid.innerHTML = '';
       bellDomMap.clear();
@@ -1248,6 +1315,7 @@
         dom.rings.forEach((r) => { r.style.opacity = '0'; r.classList.remove('ring-flash'); });
       }
 
+      for (const c of demoBellDomMap.values()) c.classList.remove('demo-lit');
       document.getElementById('beatLamp').classList.remove('beat-on');
       document.getElementById('playLamp').classList.remove('play-on');
 
@@ -1266,6 +1334,11 @@
       songMasterGain = audioCtx.createGain();
       songMasterGain.gain.value = 1.0;
       songMasterGain.connect(audioCtx.destination);
+      const demoBellFilter = audioCtx.createBiquadFilter();
+      demoBellFilter.type = 'lowpass'; demoBellFilter.frequency.value = 4800; demoBellFilter.Q.value = 0.7;
+      demoBellFilter.connect(songMasterGain);
+      const melodyNotes = window.SONG_DATA.parts.melody || [];
+      let nextDemoBellIdx = 0;
 
       const secPerBeat = 60 / bpm;
       const targetPerfMs = serverStartTime - clockOffset;
@@ -1331,6 +1404,20 @@
           nextNoteIdx++;
         }
 
+        while (nextDemoBellIdx < melodyNotes.length) {
+          const n = melodyNotes[nextDemoBellIdx];
+          const t = songAudioStart + n.t * secPerBeat;
+          if (t > horizon) break;
+          const durSec = n.dur * secPerBeat;
+          if (t >= audioCtx.currentTime - 0.05) {
+            const safeTime = Math.max(t, audioCtx.currentTime);
+            playHandbellAt(n.note, safeTime, demoBellFilter);
+            visualEvents.push({ time: safeTime, endTime: safeTime + Math.max(Math.min(durSec, 0.45), 0.16), type: 'demoBell', note: n.note });
+          }
+          nextDemoBellIdx++;
+        }
+        if (visualEvents.length > 1) visualEvents.sort((a, b) => a.time - b.time);
+
         const songEndAudio = songAudioStart + window.SONG_DATA.totalBeats * secPerBeat;
         if (audioCtx.currentTime > songEndAudio + 0.5) {
           clearInterval(schedulerInterval);
@@ -1345,6 +1432,7 @@
       const playLamp = document.getElementById('playLamp');
       let beatOffTime = 0;
       let playOffTime = 0;
+      const demoBellOffTimes = new Map();
 
       function visualLoop() {
         if (!audioCtx) return;
@@ -1366,11 +1454,16 @@
             beatOffTime = now + 0.15;
           } else if (ev.type === 'note') {
             playOffTime = Math.max(playOffTime, ev.endTime);
+          } else if (ev.type === 'demoBell') {
+            demoBellOffTimes.set(ev.note, Math.max(demoBellOffTimes.get(ev.note) || 0, ev.endTime));
           }
         }
 
         beatLamp.classList.toggle('beat-on', now < beatOffTime);
         playLamp.classList.toggle('play-on', now < playOffTime);
+        for (const [pitch, circle] of demoBellDomMap.entries()) {
+          circle.classList.toggle('demo-lit', now < (demoBellOffTimes.get(pitch) || 0));
+        }
         visualRaf = requestAnimationFrame(visualLoop);
       }
       visualRaf = requestAnimationFrame(visualLoop);
