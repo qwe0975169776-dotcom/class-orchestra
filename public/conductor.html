@@ -7,6 +7,7 @@
   <script src="/socket.io/socket.io.js"></script>
   <script src="/song.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/webaudiofont@2.0.5/npm/dist/WebAudioFontPlayer.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -151,6 +152,9 @@
       background: linear-gradient(135deg, #f59e0b, #d97706);
       font-size: 1.1rem;
       padding: 12px;
+    }
+    .btn-audio.loading {
+      background: #0284c7;
     }
     .btn-audio.ready {
       background: #15803d;
@@ -304,7 +308,7 @@
     <div id="accompBox" class="accomp-box hidden">
       <label class="check-label">
         <input id="chkAccomp" type="checkbox" checked>
-        <span>🎹 這台（指揮台）播放伴奏（和聲＋低音＋鼓）</span>
+        <span>🎹 這台（指揮台）播放伴奏（弦樂＋貝斯＋鼓）</span>
       </label>
       <button id="btnConductorAudio" class="btn-audio">🔊 點這裡啟用指揮台伴奏聲音</button>
     </div>
@@ -363,7 +367,7 @@
     let currentMode = 'listen';
     let currentTempoRatio = 1.0;
 
-    // ==================== 1. 高精度時鐘同步（與學生端同規格） ====================
+    // ==================== 1. 高精度時鐘同步 ====================
     let clockOffset = 0;
     let syncSamples = [];
     let periodicSyncTimer = null;
@@ -394,13 +398,46 @@
       periodicSyncTimer = setInterval(sendSyncPing, 5000);
     }
 
-    // ==================== 2. 指揮台伴奏音效引擎 ====================
+    // ==================== 2. 指揮台真實樂器取樣與備援合成引擎 ====================
+    const WAF_CDN = 'https://cdn.jsdelivr.net/gh/surikov/webaudiofontdata@master/sound/';
+    const ACCOMPANIMENT_PRESETS = {
+      strings: {
+        url: WAF_CDN + '0480_FluidR3_GM_sf2_file.js',
+        varName: '_tone_0480_FluidR3_GM_sf2_file'
+      },
+      bass: {
+        url: WAF_CDN + '0320_FluidR3_GM_sf2_file.js',
+        varName: '_tone_0320_FluidR3_GM_sf2_file'
+      },
+      kick: {
+        url: WAF_CDN + '12835_0_FluidR3_GM_sf2_file.js',
+        varName: '_drum_35_0_FluidR3_GM_sf2_file',
+        midi: 35
+      },
+      snare: {
+        url: WAF_CDN + '12838_0_FluidR3_GM_sf2_file.js',
+        varName: '_drum_38_0_FluidR3_GM_sf2_file',
+        midi: 38
+      },
+      hihat: {
+        url: WAF_CDN + '12842_0_FluidR3_GM_sf2_file.js',
+        varName: '_drum_42_0_FluidR3_GM_sf2_file',
+        midi: 42
+      }
+    };
+
     let audioCtx = null;
+    let wafPlayer = null;
     let noiseBuffer = null;
     let songMasterGain = null;
     let schedulerInterval = null;
     let statusTimer = null;
     let wakeLock = null;
+
+    // 取樣狀態追蹤
+    const loadedPresets = new Map();  // key -> preset object
+    const loadingPromises = new Map(); // key -> Promise
+    const failedPresets = new Set();
 
     async function requestWakeLock() {
       if (!('wakeLock' in navigator)) return;
@@ -415,10 +452,107 @@
       }
     });
 
+    function loadScriptTag(url) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = url;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('載入失敗: ' + url));
+        document.head.appendChild(script);
+      });
+    }
+
+    function waitPresetDecoded(preset, timeoutMs = 15000) {
+      return new Promise((resolve, reject) => {
+        const start = performance.now();
+        function check() {
+          if (preset && Array.isArray(preset.zones) && preset.zones.every((z) => z.buffer)) {
+            resolve(preset);
+            return;
+          }
+          if (performance.now() - start > timeoutMs) {
+            reject(new Error('音色解碼逾時'));
+            return;
+          }
+          setTimeout(check, 60);
+        }
+        check();
+      });
+    }
+
+    function loadSinglePreset(key) {
+      if (loadedPresets.has(key)) return Promise.resolve(loadedPresets.get(key));
+      if (loadingPromises.has(key)) return loadingPromises.get(key);
+
+      const spec = ACCOMPANIMENT_PRESETS[key];
+      if (!spec || !audioCtx || !wafPlayer) {
+        failedPresets.add(key);
+        return Promise.resolve(null);
+      }
+
+      const p = (async () => {
+        try {
+          if (!window[spec.varName]) {
+            await loadScriptTag(spec.url);
+          }
+          const preset = window[spec.varName];
+          if (!preset) throw new Error('找不到音色變數 ' + spec.varName);
+          wafPlayer.adjustPreset(audioCtx, preset);
+          await waitPresetDecoded(preset);
+          loadedPresets.set(key, preset);
+          failedPresets.delete(key);
+          return preset;
+        } catch (err) {
+          console.warn('伴奏取樣載入失敗，改用合成備援:', key, err);
+          failedPresets.add(key);
+          return null;
+        } finally {
+          loadingPromises.delete(key);
+        }
+      })();
+
+      loadingPromises.set(key, p);
+      return p;
+    }
+
+    async function loadConductorSamples() {
+      const btn = document.getElementById('btnConductorAudio');
+      const keys = Object.keys(ACCOMPANIMENT_PRESETS);
+      let done = 0;
+
+      btn.classList.remove('ready');
+      btn.classList.add('loading');
+      btn.textContent = '⏳ 音色載入中 0%';
+
+      await Promise.all(keys.map(async (k) => {
+        await loadSinglePreset(k);
+        done++;
+        const pct = Math.round((done / keys.length) * 100);
+        if (done < keys.length) {
+          btn.textContent = `⏳ 音色載入中 ${pct}%`;
+        }
+      }));
+
+      btn.classList.remove('loading');
+      btn.classList.add('ready');
+      const loadedCount = keys.filter((k) => loadedPresets.has(k)).length;
+      if (loadedCount === keys.length) {
+        btn.textContent = '✅ 聲音已啟用（真實樂器）';
+      } else if (loadedCount > 0) {
+        btn.textContent = '✅ 聲音已啟用（部分備援合成）';
+      } else {
+        btn.textContent = '✅ 聲音已啟用（備援合成）';
+      }
+    }
+
     function initConductorAudio() {
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!audioCtx) {
         audioCtx = new AudioContextClass();
+        if (typeof WebAudioFontPlayer === 'function') {
+          wafPlayer = new WebAudioFontPlayer();
+        }
         const bufferSize = audioCtx.sampleRate;
         noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
         const output = noiseBuffer.getChannelData(0);
@@ -429,6 +563,7 @@
       if (audioCtx.state === 'suspended') {
         audioCtx.resume();
       }
+      // 播放極短靜音解鎖行動裝置
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       gain.gain.value = 0.0001;
@@ -437,10 +572,8 @@
       osc.start();
       osc.stop(audioCtx.currentTime + 0.02);
 
-      const btn = document.getElementById('btnConductorAudio');
-      btn.classList.add('ready');
-      btn.textContent = '✅ 指揮台伴奏聲音已啟用';
       requestWakeLock();
+      loadConductorSamples();
     }
 
     document.getElementById('btnConductorAudio').onclick = initConductorAudio;
@@ -455,6 +588,7 @@
       return audioCtx.currentTime + (perfMs - performance.now()) / 1000;
     }
 
+    // 預備拍節拍聲（維持合成短音）
     function playClick(time, isAccent) {
       if (!audioCtx || !songMasterGain) return;
       const osc = audioCtx.createOscillator();
@@ -470,14 +604,15 @@
       osc.stop(time + 0.07);
     }
 
-    function playHarmonyChord(noteArray, time, durSec) {
+    // 備援合成函式
+    function playHarmonySynth(noteArray, time, durSec) {
       const notes = Array.isArray(noteArray) ? noteArray : [noteArray];
       const filter = audioCtx.createBiquadFilter();
       filter.type = 'lowpass';
       filter.frequency.setValueAtTime(900, time);
 
       const gain = audioCtx.createGain();
-      const peak = 0.22;
+      const peak = 0.2;
       gain.gain.setValueAtTime(0.001, time);
       gain.gain.linearRampToValueAtTime(peak, time + 0.03);
       gain.gain.setValueAtTime(peak * 0.85, Math.max(time + 0.04, time + durSec - 0.08));
@@ -496,7 +631,7 @@
       });
     }
 
-    function playBassNote(noteName, time, durSec) {
+    function playBassSynth(noteName, time, durSec) {
       const freq = window.SONG_DATA.noteToFreq(noteName);
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
@@ -504,8 +639,8 @@
       osc.frequency.setValueAtTime(freq, time);
 
       gain.gain.setValueAtTime(0.001, time);
-      gain.gain.linearRampToValueAtTime(0.5, time + 0.02);
-      gain.gain.setValueAtTime(0.42, Math.max(time + 0.03, time + durSec - 0.06));
+      gain.gain.linearRampToValueAtTime(0.45, time + 0.02);
+      gain.gain.setValueAtTime(0.38, Math.max(time + 0.03, time + durSec - 0.06));
       gain.gain.exponentialRampToValueAtTime(0.001, time + durSec);
 
       osc.connect(gain);
@@ -514,14 +649,14 @@
       osc.stop(time + durSec + 0.02);
     }
 
-    function playDrumHit(type, time) {
+    function playDrumSynth(type, time) {
       if (type === 'kick') {
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(150, time);
         osc.frequency.exponentialRampToValueAtTime(45, time + 0.12);
-        gain.gain.setValueAtTime(0.75, time);
+        gain.gain.setValueAtTime(0.7, time);
         gain.gain.exponentialRampToValueAtTime(0.001, time + 0.18);
         osc.connect(gain);
         gain.connect(songMasterGain);
@@ -534,7 +669,7 @@
         filter.type = 'bandpass';
         filter.frequency.setValueAtTime(1400, time);
         const gain = audioCtx.createGain();
-        gain.gain.setValueAtTime(0.4, time);
+        gain.gain.setValueAtTime(0.38, time);
         gain.gain.exponentialRampToValueAtTime(0.001, time + 0.14);
         noise.connect(filter);
         filter.connect(gain);
@@ -546,7 +681,7 @@
         const oscGain = audioCtx.createGain();
         osc.type = 'triangle';
         osc.frequency.setValueAtTime(190, time);
-        oscGain.gain.setValueAtTime(0.28, time);
+        oscGain.gain.setValueAtTime(0.25, time);
         oscGain.gain.exponentialRampToValueAtTime(0.001, time + 0.08);
         osc.connect(oscGain);
         oscGain.connect(songMasterGain);
@@ -559,7 +694,7 @@
         filter.type = 'highpass';
         filter.frequency.setValueAtTime(7000, time);
         const gain = audioCtx.createGain();
-        gain.gain.setValueAtTime(0.2, time);
+        gain.gain.setValueAtTime(0.18, time);
         gain.gain.exponentialRampToValueAtTime(0.001, time + 0.05);
         noise.connect(filter);
         filter.connect(gain);
@@ -569,9 +704,57 @@
       }
     }
 
+    // 優先使用真實取樣，未載完或失敗時自動退回合成
+    function playHarmonyChord(noteArray, time, durSec) {
+      const preset = loadedPresets.get('strings');
+      if (wafPlayer && preset) {
+        const notes = Array.isArray(noteArray) ? noteArray : [noteArray];
+        const perNoteVol = 0.34 / Math.sqrt(notes.length);
+        notes.forEach((n) => {
+          const midi = window.SONG_DATA.noteToMidi(n);
+          wafPlayer.queueWaveTable(audioCtx, songMasterGain, preset, time, midi, durSec, perNoteVol);
+        });
+      } else {
+        playHarmonySynth(noteArray, time, durSec);
+      }
+    }
+
+    function playBassNote(noteName, time, durSec) {
+      const preset = loadedPresets.get('bass');
+      if (wafPlayer && preset) {
+        const midi = window.SONG_DATA.noteToMidi(noteName);
+        wafPlayer.queueWaveTable(audioCtx, songMasterGain, preset, time, midi, durSec, 0.62);
+      } else {
+        playBassSynth(noteName, time, durSec);
+      }
+    }
+
+    function playDrumHit(type, time) {
+      const preset = loadedPresets.get(type);
+      const spec = ACCOMPANIMENT_PRESETS[type];
+      if (wafPlayer && preset && spec) {
+        const volMap = { kick: 0.62, snare: 0.42, hihat: 0.28 };
+        const durMap = { kick: 0.45, snare: 0.35, hihat: 0.18 };
+        wafPlayer.queueWaveTable(
+          audioCtx,
+          songMasterGain,
+          preset,
+          time,
+          spec.midi,
+          durMap[type] || 0.3,
+          volMap[type] || 0.45
+        );
+      } else {
+        playDrumSynth(type, time);
+      }
+    }
+
     function stopAccompaniment() {
       clearInterval(schedulerInterval);
       schedulerInterval = null;
+      if (wafPlayer && audioCtx) {
+        try { wafPlayer.cancelQueue(audioCtx); } catch (e) {}
+      }
       if (songMasterGain) {
         try { songMasterGain.disconnect(); } catch (e) {}
         songMasterGain = null;
@@ -585,8 +768,9 @@
         audioCtx.resume();
       }
 
+      // 伴奏總音量適中（0.72），避免蓋過學生手搖鈴
       songMasterGain = audioCtx.createGain();
-      songMasterGain.gain.value = 0.85;
+      songMasterGain.gain.value = 0.72;
       songMasterGain.connect(audioCtx.destination);
 
       const secPerBeat = 60 / bpm;
@@ -743,7 +927,6 @@
 
     function triggerStart() {
       if (!currentRoomCode) return;
-      // 若為手搖鈴模式且勾選伴奏，順便幫忙啟用/喚醒 AudioContext
       if (currentMode === 'bells' && document.getElementById('chkAccomp').checked && !audioCtx) {
         initConductorAudio();
       }
@@ -779,7 +962,6 @@
       document.getElementById('cntBass').textContent = summary.counts.bass;
       document.getElementById('cntDrums').textContent = summary.counts.drums;
 
-      // 更新手搖鈴各音高人數統計
       const bellsStatsEl = document.getElementById('bellsStats');
       bellsStatsEl.innerHTML = '';
       (summary.melodyPitches || []).forEach((p) => {

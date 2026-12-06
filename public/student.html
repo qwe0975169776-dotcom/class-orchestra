@@ -6,6 +6,7 @@
   <title>學生演奏台 - 全班手機樂團</title>
   <script src="/socket.io/socket.io.js"></script>
   <script src="/song.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/webaudiofont@2.0.5/npm/dist/WebAudioFontPlayer.min.js"></script>
   <style>
     * {
       box-sizing: border-box;
@@ -68,6 +69,13 @@
       background: linear-gradient(135deg, #f59e0b, #d97706);
       box-shadow: 0 6px 18px rgba(245, 158, 11, 0.4);
       animation: pulse 1.5s infinite;
+    }
+    .btn-audio.loading {
+      background: #0284c7;
+      box-shadow: none;
+      animation: none;
+      font-size: 1.2rem;
+      padding: 12px;
     }
     .btn-audio.ready {
       background: #15803d;
@@ -268,7 +276,7 @@
       padding: 8px 10px;
       font-size: 0.78rem;
       color: #cbd5e1;
-      max-width: 240px;
+      max-width: 245px;
       z-index: 99;
     }
     .debug-toggle {
@@ -356,6 +364,7 @@
       <div>輸出延遲: <span id="dbgLatency">--</span> ms</div>
       <div>對時次數: <span id="dbgSyncCount">0</span></div>
       <div>音效狀態: <span id="dbgAudio">未啟用</span></div>
+      <div>音色: <span id="dbgTimbre">未載入</span></div>
       <div>螢幕常亮: <span id="dbgWake">未啟用</span></div>
     </div>
   </div>
@@ -436,10 +445,199 @@
       }
     });
 
-    // ==================== 3. Web Audio 合成引擎 ====================
+    // ==================== 3. WebAudioFont 真實取樣 + 備援合成引擎 ====================
+    const WAF_CDN = 'https://cdn.jsdelivr.net/gh/surikov/webaudiofontdata@master/sound/';
+    const STUDENT_PRESETS = {
+      tubularBells: {
+        url: WAF_CDN + '0140_FluidR3_GM_sf2_file.js',
+        varName: '_tone_0140_FluidR3_GM_sf2_file'
+      },
+      flute: {
+        url: WAF_CDN + '0730_FluidR3_GM_sf2_file.js',
+        varName: '_tone_0730_FluidR3_GM_sf2_file'
+      },
+      strings: {
+        url: WAF_CDN + '0480_FluidR3_GM_sf2_file.js',
+        varName: '_tone_0480_FluidR3_GM_sf2_file'
+      },
+      bass: {
+        url: WAF_CDN + '0320_FluidR3_GM_sf2_file.js',
+        varName: '_tone_0320_FluidR3_GM_sf2_file'
+      },
+      kick: {
+        url: WAF_CDN + '12835_0_FluidR3_GM_sf2_file.js',
+        varName: '_drum_35_0_FluidR3_GM_sf2_file',
+        midi: 35
+      },
+      snare: {
+        url: WAF_CDN + '12838_0_FluidR3_GM_sf2_file.js',
+        varName: '_drum_38_0_FluidR3_GM_sf2_file',
+        midi: 38
+      },
+      hihat: {
+        url: WAF_CDN + '12842_0_FluidR3_GM_sf2_file.js',
+        varName: '_drum_42_0_FluidR3_GM_sf2_file',
+        midi: 42
+      }
+    };
+
     let audioCtx = null;
+    let wafPlayer = null;
+    let bellWarmFilter = null; // 讓管鐘溫暖不刺耳的低通濾波器
     let noiseBuffer = null;
     let songMasterGain = null;
+    let audioUnlocked = false;
+
+    const loadedPresets = new Map();
+    const loadingPromises = new Map();
+    const failedPresets = new Set();
+
+    function getNeededPresetKeys() {
+      if (currentMode === 'bells') {
+        return ['tubularBells'];
+      }
+      if (myPart === 'melody') return ['flute'];
+      if (myPart === 'harmony') return ['strings'];
+      if (myPart === 'bass') return ['bass'];
+      if (myPart === 'drums') return ['kick', 'snare', 'hihat'];
+      return [];
+    }
+
+    function updateTimbreDebug(customText) {
+      const el = document.getElementById('dbgTimbre');
+      if (customText) {
+        el.textContent = customText;
+        return;
+      }
+      if (!audioUnlocked) {
+        el.textContent = '未載入';
+        return;
+      }
+      const needed = getNeededPresetKeys();
+      if (needed.length === 0) {
+        el.textContent = '等待分配聲部';
+        return;
+      }
+      const allLoaded = needed.every((k) => loadedPresets.has(k));
+      const anyLoading = needed.some((k) => loadingPromises.has(k));
+      if (allLoaded) {
+        el.textContent = '真實取樣';
+      } else if (anyLoading) {
+        el.textContent = '備援合成（載入中）';
+      } else {
+        el.textContent = '備援合成';
+      }
+    }
+
+    function loadScriptTag(url) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = url;
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('載入失敗: ' + url));
+        document.head.appendChild(script);
+      });
+    }
+
+    function waitPresetDecoded(preset, timeoutMs = 15000) {
+      return new Promise((resolve, reject) => {
+        const start = performance.now();
+        function check() {
+          if (preset && Array.isArray(preset.zones) && preset.zones.every((z) => z.buffer)) {
+            resolve(preset);
+            return;
+          }
+          if (performance.now() - start > timeoutMs) {
+            reject(new Error('音色解碼逾時'));
+            return;
+          }
+          setTimeout(check, 60);
+        }
+        check();
+      });
+    }
+
+    function loadSinglePreset(key) {
+      if (loadedPresets.has(key)) return Promise.resolve(loadedPresets.get(key));
+      if (loadingPromises.has(key)) return loadingPromises.get(key);
+
+      const spec = STUDENT_PRESETS[key];
+      if (!spec || !audioCtx || !wafPlayer) {
+        failedPresets.add(key);
+        return Promise.resolve(null);
+      }
+
+      const p = (async () => {
+        try {
+          if (!window[spec.varName]) {
+            await loadScriptTag(spec.url);
+          }
+          const preset = window[spec.varName];
+          if (!preset) throw new Error('找不到音色變數 ' + spec.varName);
+          wafPlayer.adjustPreset(audioCtx, preset);
+          await waitPresetDecoded(preset);
+          loadedPresets.set(key, preset);
+          failedPresets.delete(key);
+          return preset;
+        } catch (err) {
+          console.warn('取樣載入失敗，改用備援合成:', key, err);
+          failedPresets.add(key);
+          return null;
+        } finally {
+          loadingPromises.delete(key);
+        }
+      })();
+
+      loadingPromises.set(key, p);
+      return p;
+    }
+
+    async function ensureNeededSamplesLoaded() {
+      if (!audioUnlocked || !audioCtx) return;
+
+      const btn = document.getElementById('btnEnableAudio');
+      const needed = getNeededPresetKeys();
+
+      if (needed.length === 0) {
+        btn.classList.remove('loading');
+        btn.classList.add('ready');
+        btn.textContent = '✅ 聲音已啟用';
+        updateTimbreDebug();
+        return;
+      }
+
+      if (needed.every((k) => loadedPresets.has(k))) {
+        btn.classList.remove('loading');
+        btn.classList.add('ready');
+        btn.textContent = '✅ 聲音已啟用';
+        updateTimbreDebug();
+        return;
+      }
+
+      let done = 0;
+      btn.classList.remove('ready');
+      btn.classList.add('loading');
+      btn.textContent = '⏳ 音色載入中 0%';
+      updateTimbreDebug('備援合成（載入中）');
+
+      await Promise.all(needed.map(async (k) => {
+        await loadSinglePreset(k);
+        done++;
+        const pct = Math.round((done / needed.length) * 100);
+        if (done < needed.length) {
+          btn.textContent = `⏳ 音色載入中 ${pct}%`;
+        }
+      }));
+
+      // 確認載完後狀態是否仍對應目前所需音色
+      const currentNeeded = getNeededPresetKeys();
+      const allReady = currentNeeded.every((k) => loadedPresets.has(k));
+      btn.classList.remove('loading');
+      btn.classList.add('ready');
+      btn.textContent = allReady ? '✅ 聲音已啟用' : '✅ 聲音已啟用（備援合成）';
+      updateTimbreDebug();
+    }
 
     function updateLatencyDebug() {
       const el = document.getElementById('dbgLatency');
@@ -472,6 +670,16 @@
       const AudioContextClass = window.AudioContext || window.webkitAudioContext;
       if (!audioCtx) {
         audioCtx = new AudioContextClass();
+        if (typeof WebAudioFontPlayer === 'function') {
+          wafPlayer = new WebAudioFontPlayer();
+        }
+        // 手搖鈴專屬溫暖低通濾波器（切除過尖高頻）
+        bellWarmFilter = audioCtx.createBiquadFilter();
+        bellWarmFilter.type = 'lowpass';
+        bellWarmFilter.frequency.value = 4800;
+        bellWarmFilter.Q.value = 0.7;
+        bellWarmFilter.connect(audioCtx.destination);
+
         const bufferSize = audioCtx.sampleRate;
         noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
         const output = noiseBuffer.getChannelData(0);
@@ -482,6 +690,7 @@
       if (audioCtx.state === 'suspended') {
         audioCtx.resume();
       }
+      // 播放極短靜音解鎖 iOS Safari
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       gain.gain.value = 0.0001;
@@ -490,81 +699,48 @@
       osc.start();
       osc.stop(audioCtx.currentTime + 0.02);
 
-      const btn = document.getElementById('btnEnableAudio');
-      btn.classList.add('ready');
-      btn.textContent = '✅ 聲音已啟用（點此可重新確認）';
+      audioUnlocked = true;
       document.getElementById('dbgAudio').textContent = audioCtx.state;
       updateLatencyDebug();
       setTimeout(updateLatencyDebug, 250);
       requestWakeLock();
+
+      ensureNeededSamplesLoaded();
     }
 
     document.getElementById('btnEnableAudio').onclick = initAudio;
 
-    // 手搖鈴／鐘琴音色（sine 基音 + 較高泛音，短衰減，立即發聲）
-    function playHandbellNow(noteName) {
-      if (!audioCtx) initAudio();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-
+    // ---------- 備援合成音色 ----------
+    function playHandbellSynthNow(noteName) {
       const now = audioCtx.currentTime;
       const freq = window.SONG_DATA.noteToFreq(noteName);
 
-      // 基音
       const osc1 = audioCtx.createOscillator();
       const gain1 = audioCtx.createGain();
       osc1.type = 'sine';
       osc1.frequency.setValueAtTime(freq, now);
       gain1.gain.setValueAtTime(0.001, now);
-      gain1.gain.linearRampToValueAtTime(0.42, now + 0.006);
-      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+      gain1.gain.linearRampToValueAtTime(0.38, now + 0.006);
+      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
       osc1.connect(gain1);
-      gain1.connect(audioCtx.destination);
+      gain1.connect(bellWarmFilter || audioCtx.destination);
       osc1.start(now);
-      osc1.stop(now + 0.68);
+      osc1.stop(now + 0.95);
 
-      // 泛音 1（八度）
       const osc2 = audioCtx.createOscillator();
       const gain2 = audioCtx.createGain();
       osc2.type = 'sine';
       osc2.frequency.setValueAtTime(freq * 2, now);
       gain2.gain.setValueAtTime(0.001, now);
-      gain2.gain.linearRampToValueAtTime(0.16, now + 0.005);
-      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      gain2.gain.linearRampToValueAtTime(0.14, now + 0.005);
+      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
       osc2.connect(gain2);
-      gain2.connect(audioCtx.destination);
+      gain2.connect(bellWarmFilter || audioCtx.destination);
       osc2.start(now);
-      osc2.stop(now + 0.3);
-
-      // 泛音 2（清脆敲擊亮點）
-      const osc3 = audioCtx.createOscillator();
-      const gain3 = audioCtx.createGain();
-      osc3.type = 'sine';
-      osc3.frequency.setValueAtTime(freq * 3, now);
-      gain3.gain.setValueAtTime(0.001, now);
-      gain3.gain.linearRampToValueAtTime(0.07, now + 0.004);
-      gain3.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-      osc3.connect(gain3);
-      gain3.connect(audioCtx.destination);
-      osc3.start(now);
-      osc3.stop(now + 0.16);
+      osc2.stop(now + 0.38);
     }
 
-    function playClick(time, isAccent) {
-      if (!audioCtx || !songMasterGain) return;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(isAccent ? 1000 : 720, time);
-      gain.gain.setValueAtTime(0.001, time);
-      gain.gain.linearRampToValueAtTime(0.35, time + 0.005);
-      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
-      osc.connect(gain);
-      gain.connect(songMasterGain);
-      osc.start(time);
-      osc.stop(time + 0.07);
-    }
-
-    function playMelodyNote(noteName, time, durSec) {
+    function playMelodySynth(noteName, time, durSec) {
       const freq = window.SONG_DATA.noteToFreq(noteName);
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
@@ -580,7 +756,7 @@
       osc.stop(time + durSec + 0.02);
     }
 
-    function playHarmonyChord(noteArray, time, durSec) {
+    function playHarmonySynth(noteArray, time, durSec) {
       const notes = Array.isArray(noteArray) ? noteArray : [noteArray];
       const filter = audioCtx.createBiquadFilter();
       filter.type = 'lowpass';
@@ -606,7 +782,7 @@
       });
     }
 
-    function playBassNote(noteName, time, durSec) {
+    function playBassSynth(noteName, time, durSec) {
       const freq = window.SONG_DATA.noteToFreq(noteName);
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
@@ -622,7 +798,7 @@
       osc.stop(time + durSec + 0.02);
     }
 
-    function playDrumHit(type, time) {
+    function playDrumSynth(type, time) {
       if (type === 'kick') {
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
@@ -677,18 +853,115 @@
       }
     }
 
+    // ---------- 對外發聲介面（優先真實取樣，無縫備援） ----------
+    // 手搖鈴：管鐘（溫暖、餘韻 2.0 秒、音量適中）
+    function playHandbellNow(noteName) {
+      if (!audioCtx) initAudio();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+
+      const preset = loadedPresets.get('tubularBells');
+      if (wafPlayer && preset) {
+        const midi = window.SONG_DATA.noteToMidi(noteName);
+        wafPlayer.queueWaveTable(
+          audioCtx,
+          bellWarmFilter || audioCtx.destination,
+          preset,
+          audioCtx.currentTime,
+          midi,
+          2.0,
+          0.55
+        );
+      } else {
+        updateTimbreDebug('備援合成');
+        playHandbellSynthNow(noteName);
+      }
+    }
+
+    // 預備拍節拍聲（維持合成短音）
+    function playClick(time, isAccent) {
+      if (!audioCtx || !songMasterGain) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(isAccent ? 1000 : 720, time);
+      gain.gain.setValueAtTime(0.001, time);
+      gain.gain.linearRampToValueAtTime(0.35, time + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.06);
+      osc.connect(gain);
+      gain.connect(songMasterGain);
+      osc.start(time);
+      osc.stop(time + 0.07);
+    }
+
+    function playMelodyNote(noteName, time, durSec) {
+      const preset = loadedPresets.get('flute');
+      if (wafPlayer && preset) {
+        const midi = window.SONG_DATA.noteToMidi(noteName);
+        wafPlayer.queueWaveTable(audioCtx, songMasterGain, preset, time, midi, durSec, 0.65);
+      } else {
+        updateTimbreDebug('備援合成');
+        playMelodySynth(noteName, time, durSec);
+      }
+    }
+
+    function playHarmonyChord(noteArray, time, durSec) {
+      const preset = loadedPresets.get('strings');
+      if (wafPlayer && preset) {
+        const notes = Array.isArray(noteArray) ? noteArray : [noteArray];
+        const perNoteVol = 0.4 / Math.sqrt(notes.length);
+        notes.forEach((n) => {
+          const midi = window.SONG_DATA.noteToMidi(n);
+          wafPlayer.queueWaveTable(audioCtx, songMasterGain, preset, time, midi, durSec, perNoteVol);
+        });
+      } else {
+        updateTimbreDebug('備援合成');
+        playHarmonySynth(noteArray, time, durSec);
+      }
+    }
+
+    function playBassNote(noteName, time, durSec) {
+      const preset = loadedPresets.get('bass');
+      if (wafPlayer && preset) {
+        const midi = window.SONG_DATA.noteToMidi(noteName);
+        wafPlayer.queueWaveTable(audioCtx, songMasterGain, preset, time, midi, durSec, 0.72);
+      } else {
+        updateTimbreDebug('備援合成');
+        playBassSynth(noteName, time, durSec);
+      }
+    }
+
+    function playDrumHit(type, time) {
+      const preset = loadedPresets.get(type);
+      const spec = STUDENT_PRESETS[type];
+      if (wafPlayer && preset && spec) {
+        const volMap = { kick: 0.7, snare: 0.48, hihat: 0.32 };
+        const durMap = { kick: 0.45, snare: 0.35, hihat: 0.18 };
+        wafPlayer.queueWaveTable(
+          audioCtx,
+          songMasterGain,
+          preset,
+          time,
+          spec.midi,
+          durMap[type] || 0.3,
+          volMap[type] || 0.5
+        );
+      } else {
+        updateTimbreDebug('備援合成');
+        playDrumSynth(type, time);
+      }
+    }
+
     // ==================== 4. 演奏排程與手搖鈴互動引擎 ====================
     let schedulerInterval = null;
     let visualRaf = null;
     let visualEvents = [];
 
-    // 手搖鈴狀態
     let bellsActive = false;
-    let bellTargets = []; // { note, targetTime, status: 'pending' | 'hit' | 'near' | 'miss' }
+    let bellTargets = [];
     let bellHitCount = 0;
     let bellTotalCount = 0;
     let scoreReported = false;
-    let bellDomMap = new Map(); // note -> { btn, rings: HTMLElement[], feedback, fbTimer }
+    let bellDomMap = new Map();
 
     function showBellFeedback(pitch, text, cssClass) {
       const dom = bellDomMap.get(pitch);
@@ -720,7 +993,6 @@
       let bestTarget = null;
       let bestAbsDiff = Infinity;
 
-      // 找出同音高且在 ±0.5 秒內最近的尚未判定目標
       for (const target of bellTargets) {
         if (target.status !== 'pending' || target.note !== pitch) continue;
         const diff = Math.abs(now - target.targetTime);
@@ -730,10 +1002,7 @@
         }
       }
 
-      if (!bestTarget) {
-        // 非應響時段：有聲音但不計分
-        return;
-      }
+      if (!bestTarget) return;
 
       if (bestAbsDiff <= 0.25) {
         bestTarget.status = 'hit';
@@ -766,7 +1035,6 @@
         fb.className = 'bell-feedback';
         slot.appendChild(fb);
 
-        // 每個鈴準備 3 個收縮圈，支援連續同音快速出現（例如 E5-E5-E5）
         const rings = [];
         for (let i = 0; i < 3; i++) {
           const ring = document.createElement('div');
@@ -803,12 +1071,14 @@
       bellsActive = false;
       bellTargets = [];
 
+      if (wafPlayer && audioCtx) {
+        try { wafPlayer.cancelQueue(audioCtx); } catch (e) {}
+      }
       if (songMasterGain) {
         try { songMasterGain.disconnect(); } catch (e) {}
         songMasterGain = null;
       }
 
-      // 清除所有鈴的提示圈與發光
       for (const dom of bellDomMap.values()) {
         dom.btn.classList.remove('now-glow');
         dom.rings.forEach((r) => { r.style.opacity = '0'; });
@@ -953,7 +1223,6 @@
       const songAudioStart = countInAudioStart + countInBeats * secPerBeat;
       const songEndAudio = songAudioStart + window.SONG_DATA.totalBeats * secPerBeat;
 
-      // 建立自己負責音高的所有應響時間點
       const myPitchSet = new Set(myBellPitches);
       bellTargets = window.SONG_DATA.parts.melody
         .filter((n) => myPitchSet.has(n.note))
@@ -969,7 +1238,6 @@
       bellsActive = true;
       updateBellsScoreUI();
 
-      // 滾動排程 1, 2, 3, 4 預備倒數節拍器聲
       let nextCountIdx = 0;
       schedulerInterval = setInterval(() => {
         if (!audioCtx) return;
@@ -995,7 +1263,6 @@
         if (!audioCtx || !bellsActive) return;
         const now = audioCtx.currentTime;
 
-        // 1. 更新倒數與目前狀態文字
         if (now < countInAudioStart) {
           statusEl.style.fontSize = '1.4rem';
           statusEl.style.color = '#38bdf8';
@@ -1011,7 +1278,6 @@
           statusEl.textContent = '圈圈縮到邊緣就按下去！';
         }
 
-        // 2. 檢查漏按，並收集每個鈴目前在 0.8 秒預告視窗內的目標
         const activeByPitch = new Map();
         for (const p of myBellPitches) activeByPitch.set(p, []);
 
@@ -1027,7 +1293,6 @@
           }
         }
 
-        // 3. 驅動每顆鈴的收縮圈與「現在按」亮燈
         for (const [pitch, dom] of bellDomMap.entries()) {
           const list = activeByPitch.get(pitch) || [];
           let shouldGlow = false;
@@ -1038,9 +1303,8 @@
               if (timeLeft <= 0.12 && timeLeft >= -0.18) {
                 shouldGlow = true;
               }
-              // progress: 0 (0.8秒前) -> 1 (剛好到點)
               const progress = Math.max(0, Math.min(1, 1 - timeLeft / PREVIEW_SEC));
-              const scale = 1.9 - 0.9 * progress; // 1.9 縮到 1.0
+              const scale = 1.9 - 0.9 * progress;
               ring.style.transform = `scale(${scale.toFixed(3)})`;
               ring.style.opacity = timeLeft < -0.15 ? '0' : String(0.35 + 0.65 * progress);
             } else {
@@ -1051,7 +1315,6 @@
           dom.btn.classList.toggle('now-glow', shouldGlow);
         }
 
-        // 4. 曲子結束：整理剩餘目標並回報成績
         if (now > songEndAudio + 0.65) {
           bellsActive = false;
           for (const t of bellTargets) {
@@ -1109,6 +1372,7 @@
       }
       document.getElementById('dbgAudio').textContent = audioCtx.state;
       updateLatencyDebug();
+      updateTimbreDebug();
 
       if (activeMode === 'bells') {
         startBellsPlayback(serverStartTime, bpm, countInBeats);
@@ -1130,6 +1394,9 @@
       const isBells = currentMode === 'bells';
       document.getElementById('listenView').classList.toggle('hidden', isBells);
       document.getElementById('bellsView').classList.toggle('hidden', !isBells);
+      if (audioUnlocked) {
+        ensureNeededSamplesLoaded();
+      }
     }
 
     function renderPart(part) {
@@ -1138,6 +1405,9 @@
       const nameEl = document.getElementById('partName');
       card.className = 'part-card' + (part ? ` ${part}` : '');
       nameEl.textContent = part ? `你是：${PART_LABELS[part]}` : '等待老師分配...';
+      if (audioUnlocked) {
+        ensureNeededSamplesLoaded();
+      }
     }
 
     function doJoin(roomCode, name) {
