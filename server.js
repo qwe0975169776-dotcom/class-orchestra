@@ -18,7 +18,9 @@ for (const f of ['bg-landscape.jpg', 'bg-portrait.jpg']) {
 }
 
 // 從 song.js 旋律自動統計出來的音高陣列（例如 ['C5', 'D5', 'E5', 'F5', 'G5']）
-const MELODY_PITCHES = SONG_DATA.melodyPitches;
+function songOf(room) {
+  return (room && SONG_DATA.songs[room.songId]) || SONG_DATA.songs.jingle;
+}
 const PARTS = ['melody', 'harmony', 'bass', 'drums'];
 
 // rooms[roomCode] = {
@@ -51,20 +53,20 @@ function reassignBellPitches(room) {
   const connected = Array.from(room.students.values()).filter((s) => s.connected);
   if (connected.length === 0) return;
 
-  const P = MELODY_PITCHES.length;
+  const P = songOf(room).melodyPitches.length;
   const N = connected.length;
 
   if (N < P) {
     // 人數少於音高數：每人拿多個音，輪流均分確保每個音至少 1 人
     connected.forEach((s) => { s.bellPitches = []; });
-    MELODY_PITCHES.forEach((pitch, idx) => {
+    songOf(room).melodyPitches.forEach((pitch, idx) => {
       connected[idx % N].bellPitches.push(pitch);
     });
   } else {
     // 人數 >= 音高數：每人拿 1 個音，盡量均分且優先保留原本已分到的音
     const maxPerPitch = Math.ceil(N / P);
     const pitchCounts = {};
-    MELODY_PITCHES.forEach((p) => { pitchCounts[p] = 0; });
+    songOf(room).melodyPitches.forEach((p) => { pitchCounts[p] = 0; });
 
     const unassigned = [];
     connected.forEach((s) => {
@@ -82,9 +84,9 @@ function reassignBellPitches(room) {
 
     // 把剩下還沒分到音的學生，依序分給目前人數最少的音高
     unassigned.forEach((s) => {
-      let bestPitch = MELODY_PITCHES[0];
+      let bestPitch = songOf(room).melodyPitches[0];
       let minCount = Infinity;
-      for (const p of MELODY_PITCHES) {
+      for (const p of songOf(room).melodyPitches) {
         if (pitchCounts[p] < minCount) {
           minCount = pitchCounts[p];
           bestPitch = p;
@@ -107,7 +109,7 @@ function getRoomSummary(room) {
   const studentList = [];
   const counts = { melody: 0, harmony: 0, bass: 0, drums: 0, unassigned: 0 };
   const pitchCounts = {};
-  MELODY_PITCHES.forEach((p) => { pitchCounts[p] = 0; });
+  songOf(room).melodyPitches.forEach((p) => { pitchCounts[p] = 0; });
 
   for (const s of room.students.values()) {
     if (s.connected) {
@@ -130,7 +132,7 @@ function getRoomSummary(room) {
   return {
     mode: room.mode,
     tempoRatio: room.tempoRatio,
-    melodyPitches: MELODY_PITCHES,
+    melodyPitches: songOf(room).melodyPitches,
     pitchCounts,
     totalConnected: studentList.length,
     counts,
@@ -170,6 +172,7 @@ io.on('connection', (socket) => {
     rooms.set(roomCode, {
       conductorSocketId: socket.id,
       mode: 'listen',
+      songId: 'jingle',
       tempoRatio: 1.0,
       students: new Map(),
       scores: new Map(),
@@ -182,7 +185,7 @@ io.on('connection', (socket) => {
     socket.data.roomCode = roomCode;
 
     if (typeof callback === 'function') {
-      callback({ ok: true, roomCode, mode: 'listen', tempoRatio: 1.0 });
+      callback({ ok: true, roomCode, mode: 'listen', songId: 'jingle', tempoRatio: 1.0 });
     }
     broadcastRoomUpdate(roomCode);
   });
@@ -208,6 +211,7 @@ io.on('connection', (socket) => {
         ok: true,
         roomCode: cleanCode,
         mode: room.mode,
+        songId: room.songId,
         tempoRatio: room.tempoRatio
       });
     }
@@ -241,6 +245,22 @@ io.on('connection', (socket) => {
       mode: room.mode,
       tempoRatio: room.tempoRatio
     });
+    broadcastRoomUpdate(roomCode);
+  });
+
+  // 2-2b. 老師選歌
+  socket.on('set_song', ({ roomCode, songId }) => {
+    const room = rooms.get(roomCode);
+    if (!room || room.conductorSocketId !== socket.id) return;
+    if (!SONG_DATA.songs[songId]) return;
+
+    room.songId = songId;
+    if (room.isPlaying) {
+      room.isPlaying = false;
+      io.to(roomCode).emit('song_stop');
+    }
+    io.to(roomCode).emit('song_changed', { songId });
+    reassignBellPitches(room);
     broadcastRoomUpdate(roomCode);
   });
 
@@ -296,7 +316,7 @@ io.on('connection', (socket) => {
         reassignBellPitches(room);
       } else if (!isReconnect || !student.bellPitches || student.bellPitches.length === 0) {
         const counts = {};
-        MELODY_PITCHES.forEach((p) => { counts[p] = 0; });
+        songOf(room).melodyPitches.forEach((p) => { counts[p] = 0; });
         for (const s of room.students.values()) {
           if (s.connected) {
             (s.bellPitches || []).forEach((p) => {
@@ -304,9 +324,9 @@ io.on('connection', (socket) => {
             });
           }
         }
-        let bestPitch = MELODY_PITCHES[0];
+        let bestPitch = songOf(room).melodyPitches[0];
         let minC = Infinity;
-        for (const p of MELODY_PITCHES) {
+        for (const p of songOf(room).melodyPitches) {
           if (counts[p] < minC) {
             minC = counts[p];
             bestPitch = p;
@@ -323,6 +343,7 @@ io.on('connection', (socket) => {
       part: student.part,
       bellPitches: student.bellPitches || [],
       mode: room.mode,
+      songId: room.songId,
       tempoRatio: room.tempoRatio
     });
 
@@ -384,13 +405,14 @@ io.on('connection', (socket) => {
     room.scores.clear();
     sendScoresToConductor(room);
 
-    const bpm = Math.round(SONG_DATA.bpm * room.tempoRatio * 10) / 10;
+    const bpm = Math.round(songOf(room).bpm * room.tempoRatio * 10) / 10;
     const serverStartTime = Date.now() + 2000;
 
     io.to(roomCode).emit('song_start', {
       serverStartTime,
       bpm,
       countInBeats: 4,
+      songId: room.songId,
       mode: room.mode,
       tempoRatio: room.tempoRatio
     });
