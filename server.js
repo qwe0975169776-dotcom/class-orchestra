@@ -23,6 +23,27 @@ function songOf(room) {
 }
 const PARTS = ['melody', 'harmony', 'bass', 'drums'];
 
+// ==================== 計分設定 ====================
+// 完美 100 分、不錯 60 分、漏掉 0 分；多按只記次數，不扣分
+const SCORE_POINTS = { perfect: 100, good: 60 };
+// 成績表存檔：Render 環境變數 SHEET_URL（Apps Script 網頁應用程式網址）、SHEET_TOKEN（簡單驗證碼，可不設）
+const SHEET_URL = process.env.SHEET_URL || '';
+const SHEET_TOKEN = process.env.SHEET_TOKEN || '';
+
+function calcScore(s) {
+  if (!s || !s.total) return null;
+  const raw = (s.perfect * SCORE_POINTS.perfect + s.good * SCORE_POINTS.good) / (s.total * SCORE_POINTS.perfect);
+  return Math.round(raw * 100);
+}
+
+function starsOf(score) {
+  if (score === null || score === undefined) return 0;
+  if (score >= 90) return 3;
+  if (score >= 70) return 2;
+  if (score >= 40) return 1;
+  return 0;
+}
+
 // rooms[roomCode] = {
 //   conductorSocketId: string,
 //   mode: 'listen' | 'bells',
@@ -137,7 +158,8 @@ function getRoomSummary(room) {
     totalConnected: studentList.length,
     counts,
     students: studentList,
-    isPlaying: room.isPlaying
+    isPlaying: room.isPlaying,
+    scoreMode: room.scoreMode
   };
 }
 
@@ -147,14 +169,117 @@ function broadcastRoomUpdate(roomCode) {
   io.to(roomCode).emit('room_update', getRoomSummary(room));
 }
 
+// 這一輪應該要回報成績的學生（目前連線、而且有分到鈴）
+function expectedScorers(room) {
+  return Array.from(room.students.values())
+    .filter((st) => st.connected && Array.isArray(st.bellPitches) && st.bellPitches.length > 0);
+}
+
+function buildTeamSummary(room) {
+  const list = Array.from(room.scores.values()).filter((s) => s.total > 0);
+  const scores = list.map((s) => calcScore(s));
+  const teamScore = scores.length
+    ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
+    : null;
+  const reportedNames = new Set(room.scores.keys());
+  const absent = expectedScorers(room).map((st) => st.name).filter((n) => !reportedNames.has(n));
+  return {
+    score: teamScore,
+    stars: starsOf(teamScore),
+    reported: list.length,
+    absent
+  };
+}
+
 function sendScoresToConductor(room) {
   if (!room.conductorSocketId) return;
-  const list = Array.from(room.scores.values()).sort((a, b) => {
-    const rateA = a.total > 0 ? a.hit / a.total : 0;
-    const rateB = b.total > 0 ? b.hit / b.total : 0;
-    return rateB - rateA;
+  const list = Array.from(room.scores.values())
+    .map((s) => {
+      const score = calcScore(s);
+      return Object.assign({}, s, { score, stars: starsOf(score) });
+    })
+    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  io.to(room.conductorSocketId).emit('scores_update', {
+    scores: list,
+    team: buildTeamSummary(room),
+    scoreMode: room.scoreMode,
+    saveState: room.saveState,
+    saveMessage: room.saveMessage
   });
-  io.to(room.conductorSocketId).emit('scores_update', { scores: list });
+}
+
+// ==================== 成績存到 Google Sheet ====================
+function taipeiTimeString() {
+  return new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Taipei' });
+}
+
+function buildSheetRows(room) {
+  const time = taipeiTimeString();
+  const songTitle = songOf(room).title;
+  const rows = [];
+  for (const s of room.scores.values()) {
+    if (!s.total) continue;
+    const st = room.students.get(s.name);
+    rows.push({
+      time,
+      song: songTitle,
+      student: s.name,
+      bells: st && st.bellPitches ? st.bellPitches.join(' ') : '',
+      perfect: s.perfect,
+      good: s.good,
+      miss: s.miss,
+      extra: s.extra,
+      score: calcScore(s)
+    });
+  }
+  const team = buildTeamSummary(room);
+  rows.push({
+    time,
+    song: songTitle,
+    student: '全班',
+    bells: '',
+    perfect: '',
+    good: '',
+    miss: '',
+    extra: '',
+    score: team.score
+  });
+  return rows;
+}
+
+async function saveRound(room) {
+  if (room.saveState === 'saving') return;
+  if (room.scores.size === 0) return;
+  if (!SHEET_URL) {
+    room.saveState = 'nosheet';
+    room.saveMessage = '還沒設定 Google Sheet，成績只留在這個畫面';
+    sendScoresToConductor(room);
+    return;
+  }
+  room.saveState = 'saving';
+  room.saveMessage = '存檔中…';
+  sendScoresToConductor(room);
+  try {
+    const res = await fetch(SHEET_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ token: SHEET_TOKEN, rows: buildSheetRows(room) }),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(15000)
+    });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.ok) {
+      room.saveState = 'ok';
+      room.saveMessage = '已存到 Google Sheet';
+    } else {
+      room.saveState = 'fail';
+      room.saveMessage = '這次成績沒有存到' + (data && data.message ? '（' + data.message + '）' : '');
+    }
+  } catch (err) {
+    room.saveState = 'fail';
+    room.saveMessage = '這次成績沒有存到（連不上 Google Sheet）';
+  }
+  sendScoresToConductor(room);
 }
 
 io.on('connection', (socket) => {
@@ -174,6 +299,9 @@ io.on('connection', (socket) => {
       mode: 'listen',
       songId: 'jingle',
       tempoRatio: 1.0,
+      scoreMode: false,
+      saveState: 'idle',
+      saveMessage: '',
       students: new Map(),
       scores: new Map(),
       isPlaying: false,
@@ -185,7 +313,7 @@ io.on('connection', (socket) => {
     socket.data.roomCode = roomCode;
 
     if (typeof callback === 'function') {
-      callback({ ok: true, roomCode, mode: 'listen', songId: 'jingle', tempoRatio: 1.0 });
+      callback({ ok: true, roomCode, mode: 'listen', songId: 'jingle', tempoRatio: 1.0, scoreMode: false });
     }
     broadcastRoomUpdate(roomCode);
   });
@@ -212,7 +340,8 @@ io.on('connection', (socket) => {
         roomCode: cleanCode,
         mode: room.mode,
         songId: room.songId,
-        tempoRatio: room.tempoRatio
+        tempoRatio: room.tempoRatio,
+        scoreMode: room.scoreMode
       });
     }
     broadcastRoomUpdate(cleanCode);
@@ -262,6 +391,24 @@ io.on('connection', (socket) => {
     io.to(roomCode).emit('song_changed', { songId });
     reassignBellPitches(room);
     broadcastRoomUpdate(roomCode);
+  });
+
+  // 2-2c. 老師切換「計分模式／練習模式」
+  socket.on('set_score_mode', ({ roomCode, on }) => {
+    const room = rooms.get(roomCode);
+    if (!room || room.conductorSocketId !== socket.id) return;
+    room.scoreMode = Boolean(on);
+    io.to(roomCode).emit('score_mode_changed', { scoreMode: room.scoreMode });
+    broadcastRoomUpdate(roomCode);
+    sendScoresToConductor(room);
+  });
+
+  // 2-2d. 老師按「存到 Sheet／重送」
+  socket.on('save_scores', ({ roomCode }) => {
+    const room = rooms.get(roomCode);
+    if (!room || room.conductorSocketId !== socket.id) return;
+    if (!room.scoreMode) return;
+    saveRound(room);
   });
 
   // 2-3. 老師調整速度比例
@@ -403,6 +550,8 @@ io.on('connection', (socket) => {
 
     room.isPlaying = true;
     room.scores.clear();
+    room.saveState = 'idle';
+    room.saveMessage = '';
     sendScoresToConductor(room);
 
     const bpm = Math.round(songOf(room).bpm * room.tempoRatio * 10) / 10;
@@ -414,7 +563,8 @@ io.on('connection', (socket) => {
       countInBeats: 4,
       songId: room.songId,
       mode: room.mode,
-      tempoRatio: room.tempoRatio
+      tempoRatio: room.tempoRatio,
+      scoreMode: room.scoreMode
     });
     broadcastRoomUpdate(roomCode);
   });
@@ -429,19 +579,35 @@ io.on('connection', (socket) => {
     broadcastRoomUpdate(roomCode);
   });
 
-  // 8. 學生回報手搖鈴成績
-  socket.on('report_score', ({ roomCode, name, hit, total }) => {
+  // 8. 學生回報手搖鈴成績（perfect 完美、good 不錯、miss 漏掉、extra 多按；hit 保留給舊版學生頁）
+  socket.on('report_score', ({ roomCode, name, hit, total, perfect, good, miss, extra }) => {
     const code = roomCode || socket.data.roomCode;
     const sName = name || socket.data.studentName;
     if (!code || !sName || !rooms.has(code)) return;
 
     const room = rooms.get(code);
+    const toInt = (v) => Math.max(0, Math.floor(Number(v) || 0));
+    const totalN = toInt(total);
+    // 舊版學生頁只送 hit：當成完美
+    const perfectN = Math.min(totalN, perfect === undefined ? toInt(hit) : toInt(perfect));
+    const goodN = Math.min(totalN - perfectN, toInt(good));
+    const missN = miss === undefined ? totalN - perfectN - goodN : toInt(miss);
     room.scores.set(sName, {
       name: sName,
-      hit: Math.max(0, Number(hit) || 0),
-      total: Math.max(0, Number(total) || 0)
+      hit: perfectN + goodN,
+      perfect: perfectN,
+      good: goodN,
+      miss: missN,
+      extra: toInt(extra),
+      total: totalN
     });
     sendScoresToConductor(room);
+
+    // 計分模式：全部有分到鈴的學生都回報完，就自動存檔一次
+    if (room.scoreMode && room.saveState === 'idle') {
+      const missing = expectedScorers(room).some((st) => !room.scores.has(st.name));
+      if (!missing) saveRound(room);
+    }
   });
 
   // 9. 斷線處理

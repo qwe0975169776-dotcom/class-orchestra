@@ -320,6 +320,29 @@
     }
 
     /* 成績表 */
+    .team-box {
+      text-align: center;
+      background: rgba(243, 230, 200, 0.7);
+      border: 2px solid #cbb082;
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .team-title { font-weight: 700; color: #7a5b33; }
+    .team-score { font-size: 3rem; font-weight: 900; color: #7c1d22; line-height: 1.1; }
+    .team-stars { font-size: 1.8rem; min-height: 1.6em; }
+    .team-note { font-size: 0.95rem; color: #5b4630; }
+    .save-box {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin: 12px 0; font-weight: 700; color: #3b2a1a;
+    }
+    .save-box.fail { color: #991b1b; }
+    .save-box.ok { color: #2f5d3a; }
+    .btn-save {
+      border: 0; border-radius: 10px; padding: 8px 14px; font-weight: 700;
+      background: #9e6b27; color: #fff8e8; cursor: pointer; font-size: 1rem;
+    }
+    .btn-save:disabled { opacity: 0.5; cursor: default; }
     .score-card {
       border: 2px solid #9e6b27;
       background: rgba(255, 250, 238, 0.94);
@@ -398,6 +421,10 @@
           <span>🎹 這台（指揮台）播放伴奏（弦樂＋貝斯＋鼓）</span>
         </label>
         <button id="btnConductorAudio" class="btn-audio">🔊 點這裡啟用指揮台伴奏聲音</button>
+        <label class="check-label">
+          <input id="chkScoreMode" type="checkbox">
+          <span>⭐ 計分模式（學生看星星、顯示全班總分、成績存到 Google Sheet；沒勾就是練習模式）</span>
+        </label>
       </div>
 
       <div class="controls">
@@ -412,16 +439,29 @@
     <!-- 手搖鈴成績表 -->
     <div id="scoreCard" class="card score-card hidden">
       <h2>🏆 手搖鈴成績表</h2>
+      <div id="teamBox" class="team-box hidden">
+        <div class="team-title">全班總分</div>
+        <div id="teamScore" class="team-score">--</div>
+        <div id="teamStars" class="team-stars"></div>
+        <div id="teamNote" class="team-note"></div>
+      </div>
       <table class="score-table">
         <thead>
           <tr>
             <th>學生</th>
-            <th>命中 / 應按</th>
-            <th>命中率</th>
+            <th>完美</th>
+            <th>不錯</th>
+            <th>漏掉</th>
+            <th>多按</th>
+            <th id="thScore">命中率</th>
           </tr>
         </thead>
         <tbody id="scoreBody"></tbody>
       </table>
+      <div id="saveBox" class="save-box hidden">
+        <span id="saveText"></span>
+        <button id="btnSave" class="btn-save">💾 存到 Sheet</button>
+      </div>
       <button id="btnReplay" class="btn-start" style="width:100%;">🔁 再來一次</button>
     </div>
 
@@ -976,6 +1016,21 @@
       };
     })();
 
+    let currentScoreMode = false;
+    function updateScoreModeUI(on) {
+      currentScoreMode = Boolean(on);
+      document.getElementById('chkScoreMode').checked = currentScoreMode;
+      document.getElementById('thScore').textContent = currentScoreMode ? '分數' : '命中率';
+    }
+    document.getElementById('chkScoreMode').onchange = (e) => {
+      if (!currentRoomCode) return;
+      updateScoreModeUI(e.target.checked);
+      socket.emit('set_score_mode', { roomCode: currentRoomCode, on: e.target.checked });
+    };
+    document.getElementById('btnSave').onclick = () => {
+      if (currentRoomCode) socket.emit('save_scores', { roomCode: currentRoomCode });
+    };
+
     function createNewRoom() {
       socket.emit('create_room', (res) => {
         if (res && res.ok) {
@@ -983,6 +1038,7 @@
           updateModeUI(res.mode || 'listen');
           updateTempoUI(res.tempoRatio || 1.0);
           applySongUI(res.songId || 'jingle');
+          updateScoreModeUI(res.scoreMode);
         }
       });
     }
@@ -997,6 +1053,7 @@
             updateModeUI(res.mode || 'listen');
             updateTempoUI(res.tempoRatio || 1.0);
             applySongUI(res.songId || 'jingle');
+            updateScoreModeUI(res.scoreMode);
           } else {
             sessionStorage.removeItem(ROOM_STORAGE_KEY);
             currentRoomCode = null;
@@ -1187,7 +1244,12 @@
       document.getElementById('statusBanner').textContent = '已停止';
     });
 
-    socket.on('scores_update', ({ scores }) => {
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    socket.on('scores_update', ({ scores, team, scoreMode, saveState, saveMessage }) => {
+      updateScoreModeUI(scoreMode);
       const card = document.getElementById('scoreCard');
       const tbody = document.getElementById('scoreBody');
       if (!scores || scores.length === 0) {
@@ -1199,14 +1261,46 @@
       tbody.innerHTML = '';
       scores.forEach((s) => {
         const rate = s.total > 0 ? Math.round((s.hit / s.total) * 100) : 0;
+        const cell = scoreMode
+          ? `${s.score === null || s.score === undefined ? '--' : s.score}${s.stars ? ' ' + '⭐'.repeat(s.stars) : ''}`
+          : `${rate}%`;
         const tr = document.createElement('tr');
         tr.innerHTML = `
-          <td style="font-weight:700;">${s.name}</td>
-          <td>${s.hit} / ${s.total}</td>
-          <td class="score-rate">${rate}%</td>
+          <td style="font-weight:700;">${escapeHtml(s.name)}</td>
+          <td>${s.perfect ?? s.hit}</td>
+          <td>${s.good ?? 0}</td>
+          <td>${s.miss ?? Math.max(0, s.total - s.hit)}</td>
+          <td>${s.extra ?? 0}</td>
+          <td class="score-rate">${cell}</td>
         `;
         tbody.appendChild(tr);
       });
+
+      // 全班總分（只有計分模式才顯示）
+      const teamBox = document.getElementById('teamBox');
+      teamBox.classList.toggle('hidden', !scoreMode);
+      if (scoreMode && team) {
+        document.getElementById('teamScore').textContent = team.score === null ? '--' : team.score;
+        document.getElementById('teamStars').textContent = team.stars > 0 ? '⭐'.repeat(team.stars) : '';
+        const absent = (team.absent || []);
+        document.getElementById('teamNote').textContent = absent.length
+          ? `還在等：${absent.join('、')}`
+          : `共 ${team.reported} 位同學完成`;
+      }
+
+      // 存檔狀態
+      const saveBox = document.getElementById('saveBox');
+      const btnSave = document.getElementById('btnSave');
+      saveBox.classList.toggle('hidden', !scoreMode);
+      saveBox.classList.remove('ok', 'fail');
+      if (scoreMode) {
+        const text = saveState === 'idle' ? '全部同學完成後會自動存檔' : (saveMessage || '');
+        document.getElementById('saveText').textContent = text;
+        if (saveState === 'ok') saveBox.classList.add('ok');
+        if (saveState === 'fail') saveBox.classList.add('fail');
+        btnSave.disabled = saveState === 'saving';
+        btnSave.textContent = saveState === 'fail' ? '🔁 重送' : '💾 存到 Sheet';
+      }
       card.classList.remove('hidden');
     });
   </script>

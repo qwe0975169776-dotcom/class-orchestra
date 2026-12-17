@@ -1160,9 +1160,18 @@
 
     let bellsActive = false;
     let bellTargets = [];
-    let bellHitCount = 0;
+    let bellHitCount = 0;      // 完美 + 不錯（舊的「命中」）
+    let bellPerfectCount = 0;
+    let bellGoodCount = 0;
+    let bellExtraCount = 0;    // 多按／按錯（不扣分，只記次數）
     let bellTotalCount = 0;
+    let bellSongStartAudio = 0;
     let scoreReported = false;
+    let currentScoreMode = false;  // 老師開了「計分模式」才會顯示星星、存 Sheet
+    // 判定時間窗（秒）：手機有延遲，所以放寬
+    const PERFECT_WINDOW = 0.15;
+    const GOOD_WINDOW = 0.30;
+    const MATCH_WINDOW = 0.5;
     let bellDomMap = new Map();
     let demoBellDomMap = new Map();
 
@@ -1199,18 +1208,28 @@
       for (const target of bellTargets) {
         if (target.status !== 'pending' || target.note !== pitch) continue;
         const diff = Math.abs(now - target.targetTime);
-        if (diff <= 0.5 && diff < bestAbsDiff) {
+        if (diff <= MATCH_WINDOW && diff < bestAbsDiff) {
           bestAbsDiff = diff;
           bestTarget = target;
         }
       }
 
-      if (!bestTarget) return;
+      if (!bestTarget) {
+        // 沒有對應的音：只記次數，不扣分（演奏開始前後半秒內才算）
+        if (now >= bellSongStartAudio - MATCH_WINDOW) bellExtraCount++;
+        return;
+      }
 
-      if (bestAbsDiff <= 0.25) {
-        bestTarget.status = 'hit';
+      if (bestAbsDiff <= PERFECT_WINDOW) {
+        bestTarget.status = 'perfect';
+        bellPerfectCount++;
         bellHitCount++;
         showBellFeedback(pitch, '✨ 好棒！', 'fb-hit');
+      } else if (bestAbsDiff <= GOOD_WINDOW) {
+        bestTarget.status = 'good';
+        bellGoodCount++;
+        bellHitCount++;
+        showBellFeedback(pitch, '👍 不錯', 'fb-hit');
       } else {
         bestTarget.status = 'near';
         showBellFeedback(pitch, '😅 差一點', 'fb-near');
@@ -1493,6 +1512,10 @@
         }));
 
       bellHitCount = 0;
+      bellPerfectCount = 0;
+      bellGoodCount = 0;
+      bellExtraCount = 0;
+      bellSongStartAudio = songAudioStart;
       bellTotalCount = bellTargets.length;
       scoreReported = false;
       bellsActive = true;
@@ -1589,10 +1612,21 @@
             dom.rings.forEach((r) => { r.style.opacity = '0'; r.classList.remove('ring-flash'); });
           }
 
+          const bellMissCount = Math.max(0, bellTotalCount - bellPerfectCount - bellGoodCount);
           const rate = bellTotalCount > 0 ? Math.round((bellHitCount / bellTotalCount) * 100) : 100;
           statusEl.style.fontSize = '1.5rem';
           statusEl.style.color = '#2f5d3a';
-          statusEl.textContent = `🎉 演奏完成！命中率 ${rate}%`;
+          if (currentScoreMode) {
+            // 計分模式：學生只看星星和次數，不看分數、不看別人的成績
+            const myScore = bellTotalCount > 0
+              ? Math.round((bellPerfectCount * 100 + bellGoodCount * 60) / (bellTotalCount * 100) * 100)
+              : 100;
+            const stars = myScore >= 90 ? 3 : myScore >= 70 ? 2 : myScore >= 40 ? 1 : 0;
+            const starText = stars > 0 ? '⭐'.repeat(stars) : '🌱 再試一次，你會更棒！';
+            statusEl.textContent = `🎉 演奏完成！${starText}　完美 ${bellPerfectCount}・不錯 ${bellGoodCount}・漏掉 ${bellMissCount}`;
+          } else {
+            statusEl.textContent = `🎉 演奏完成！命中率 ${rate}%`;
+          }
 
           if (!scoreReported && joinedRoom && studentName) {
             scoreReported = true;
@@ -1600,6 +1634,10 @@
               roomCode: joinedRoom,
               name: studentName,
               hit: bellHitCount,
+              perfect: bellPerfectCount,
+              good: bellGoodCount,
+              miss: bellMissCount,
+              extra: bellExtraCount,
               total: bellTotalCount
             });
           }
@@ -1727,8 +1765,13 @@
       renderDemoBells();
     });
 
-    socket.on('song_start', ({ serverStartTime, bpm, countInBeats, mode, songId }) => {
+    socket.on('score_mode_changed', ({ scoreMode }) => {
+      currentScoreMode = Boolean(scoreMode);
+    });
+
+    socket.on('song_start', ({ serverStartTime, bpm, countInBeats, mode, songId, scoreMode }) => {
       if (songId) window.SONG_DATA.setSong(songId);
+      currentScoreMode = Boolean(scoreMode);
       startPlayback(serverStartTime, bpm, countInBeats, mode);
     });
 
